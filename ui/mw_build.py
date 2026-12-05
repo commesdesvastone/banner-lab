@@ -205,7 +205,8 @@ class BuildMixin:
         self.btn_tl_toggle.toggled.connect(self.toggle_timeline)
         self.btn_clear_v = QPushButton("✕"); self.btn_clear_v.setObjectName("danger_soft")
         self.btn_clear_v.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.btn_clear_v.setToolTip("Прибрати відео"); self.btn_clear_v.clicked.connect(self.clear_video); self.btn_clear_v.setEnabled(False)
+        self.btn_clear_v.setToolTip("Закрити це відео в редакторі; у пачці — прибрати його з черги. "
+                                    "Файл на диску не видаляється. Ctrl+Z — повернути"); self.btn_clear_v.clicked.connect(self.clear_video); self.btn_clear_v.setEnabled(False)
         # Інструменти прев'ю — колонкою праворуч від кадру (як у макеті); назва відео — у черзі зліва
         self.lbl_video_title.hide(); self.lbl_info.hide()
         self.btn_tl_toggle.setParent(self.phone_frame); self.btn_tl_toggle.hide()   # таймлайн тепер завжди видимий
@@ -214,7 +215,7 @@ class BuildMixin:
                                      if not self.scene.sceneRect().isEmpty() else None)
         for _b in (self.btn_safe_zone, self.btn_clear_v):
             _b.setObjectName("tool")
-        self.btn_safe_zone.setText("Safe-zone"); self.btn_clear_v.setText("Прибрати")
+        self.btn_safe_zone.setText("Safe-zone"); self.btn_clear_v.setText("Закрити відео")
         # Повноекранне прев'ю — та сама сцена й ті самі шари плашок: перетягування, кути-ресайз, Safe-zone.
         # Кнопка-значок — першою в колонці інструментів праворуч від кадру: не перекриває кадр і Safe-zone
         self.btn_fullscreen = QToolButton(); self.btn_fullscreen.setObjectName("fs_corner")
@@ -287,7 +288,7 @@ class BuildMixin:
         tl_hdr = QHBoxLayout(); tl_hdr.setSpacing(6)
         lbl_tl_h = QLabel("ТАЙМЛАЙН (Ctrl+C / Ctrl+V / Delete)"); lbl_tl_h.setObjectName("dim")
         # одне відео: велика кнопка чистить його; пачка: велика — усі відео пачки, менша поруч — лише це відео
-        self.btn_clear_pls = QPushButton("Видалити всі плашки"); self.btn_clear_pls.setIcon(ico_trash())
+        self.btn_clear_pls = QPushButton("Видалити всі плашки на відео"); self.btn_clear_pls.setIcon(ico_trash())
         self.btn_clear_pls.setObjectName("danger_soft")
         self.btn_clear_pls.clicked.connect(self.on_clear_pls_clicked)
         self.btn_clear_cur = QPushButton("Видалити плашки на цьому відео"); self.btn_clear_cur.setObjectName("danger_soft_sm")

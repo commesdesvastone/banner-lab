@@ -412,6 +412,6 @@ assert w.orig_video not in w._queue_cleared
 print("[OK] cleared videos export without banners; warning dialog lists them; cancel aborts")
 # одне відео: лише велика кнопка, як раніше
 w.clear_queue(); w._refresh_queue_ui(); app.processEvents()
-assert not w.btn_clear_cur.isVisible() and w.btn_clear_pls.text() == "Видалити всі плашки"
+assert not w.btn_clear_cur.isVisible() and w.btn_clear_pls.text() == "Видалити всі плашки на відео"
 print("[OK] batch: delete banners on all videos / this video, one Ctrl+Z restores every timeline")
 os._exit(0)

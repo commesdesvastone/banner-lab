@@ -104,7 +104,7 @@ class LibraryMixin:
         m.addSeparator()
         a_ren = m.addAction("Перейменувати")
         a_dup = m.addAction("Дублювати")
-        a_del = m.addAction(ico_trash(), "Видалити")
+        a_del = m.addAction(ico_trash(), "Видалити профіль з бібліотеки")
         act = m.exec(self.profile_list.mapToGlobal(pos))
         if act == a_add: self.add_placement()
         elif act == a_ed: self.open_banner_editor()

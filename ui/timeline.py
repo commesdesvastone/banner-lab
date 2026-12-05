@@ -241,23 +241,23 @@ class TimelineWidget(QWidget):
                 m = QMenu(self)
                 ac = m.addAction("Копіювати (Ctrl+C)")
                 a1 = m.addAction("Дублювати")
-                a2 = m.addAction("Видалити плашку")
+                a2 = m.addAction("Видалити цю появу  (Delete)")
                 m.addSeparator()
-                a_all = m.addAction("Видалити всі плашки")
+                a_all = m.addAction("Видалити всі плашки на цьому відео")
                 act = m.exec(e.globalPosition().toPoint())
                 if act == ac: self.copyRequested.emit(p.id)
                 elif act == a1: self.duplicateRequested.emit(p.id)
                 elif act == a2: self.deleteRequested.emit(p.id)
                 elif act == a_all: self.clearAllRequested.emit()
             elif self.ctx.info and self.video_y <= pos.y() <= self.video_y + self.video_h:
-                m = QMenu(self); a_rem = m.addAction("Прибрати відео з таймлайна")
+                m = QMenu(self); a_rem = m.addAction("Закрити відео (у пачці — прибрати з черги)")
                 if m.exec(e.globalPosition().toPoint()) == a_rem:
                     self.videoRemoveRequested.emit()
             else:
                 m = QMenu(self)
                 ap = m.addAction("Вставити плашку сюди (Ctrl+V)")
                 ap.setEnabled(self.ctx.has_clipboard())
-                a_all = m.addAction("Видалити всі плашки")
+                a_all = m.addAction("Видалити всі плашки на цьому відео")
                 a_all.setEnabled(bool(self.ctx.project.placements))
                 act = m.exec(e.globalPosition().toPoint())
                 if act == ap:
