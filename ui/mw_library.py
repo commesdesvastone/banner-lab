@@ -1,4 +1,4 @@
-"""Бібліотека плашок: профілі, мініатюри, ШІ-фон, редактор обрізки.
+"""Бібліотека плашок: профілі, мініатюри, редактор обрізки.
 (Частина MainWindow; методи працюють з тим самим self.)"""
 import os
 import threading
@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QListWidgetItem, QFileDialog,
 
 from core.models import PAUSE
 from core.probe import probe
-from .dialogs import BannerEditorDialog, BannerPlacementDialog, run_job, show_notice, ask_confirm
+from core.timing import clip_play_length
+from .dialogs import BannerEditorDialog, show_notice, ask_confirm
 from .icons import ico_trash, ico_trim, ico_film
 ADD_TILE = "__add_tile__"
 from .common import VIDEO_FILTER
@@ -42,9 +43,8 @@ class LibraryMixin:
         return QIcon(pm)
 
     def _profile_icon(self, p):
-        ai = getattr(p, "ai_bg_remove", False) and getattr(p, "ai_cutout_path", "") and os.path.exists(p.ai_cutout_path)
-        src = p.ai_cutout_path if ai else p.path
-        kp = None if (ai or not p.key_enabled) else (p.key_color, p.intensity, p.shadows)
+        src = p.path
+        kp = (p.key_color, p.intensity, p.shadows) if p.key_enabled else None
         return self._thumb_icon(("prof", src, kp), src, kp)
 
     def _on_thumb_ready(self, key, path):
@@ -159,78 +159,25 @@ class LibraryMixin:
             self._save_state(); self.refresh_profiles(); self.refresh_all()
             self.statusBar().showMessage(f"Додано профіль «{last.name}»", 3000)
 
-    def _banner_max_dur(self, prof) -> float:
+    def _banner_max_dur(self, prof) -> float | None:
+        """Найбільша тривалість появи = довжина кліпу плашки (з обрізкою і швидкістю); None — без обмеження."""
         if not prof or not prof.path or not os.path.exists(prof.path):
-            return 36000.0
+            return None
         if prof.path not in self._ban_dur_cache:
             try:
-                self._ban_dur_cache[prof.path] = max(0.2, probe(prof.path).duration)
+                self._ban_dur_cache[prof.path] = probe(prof.path).duration
             except Exception:
-                self._ban_dur_cache[prof.path] = 36000.0
-        raw = self._ban_dur_cache[prof.path]
-        if raw >= 35999.0:
-            return 36000.0
-        eff = (raw - getattr(prof, "trim_start", 0.0) - getattr(prof, "trim_end", 0.0)) / max(0.25, getattr(prof, "speed", 1.0))
-        return max(0.2, round(eff, 2))
+                self._ban_dur_cache[prof.path] = 0.0
+        return clip_play_length(self._ban_dur_cache[prof.path], prof.trim_start, prof.trim_end, prof.speed)
 
-    def open_banner_placement_preview(self):
-        if not self.library.profiles:
-            show_notice(self, "Прев'ю банера", "Спочатку додайте хоча б один профіль плашки.", "info")
-            return
-        bg_pm = None
-        if self.info:
-            try:
-                bg_pm = self.view.grab()
-            except Exception:
-                bg_pm = None
-        dlg = BannerPlacementDialog(self, self.library.profiles, self.current_profile_id, bg_pixmap=bg_pm)
-        dlg.exec()
-        if dlg.pid:
-            self.current_profile_id = dlg.pid
-        self.library.save()
-        self.mark_dirty()
-        self.refresh_profiles()
-        self.refresh_all()
-
-    def toggle_ai_bg(self):
-        prof = self.cur_profile()
-        if not prof or not os.path.exists(prof.path):
-            show_notice(self, "ШІ-фон", "Спочатку виберіть існуючий профіль плашки.", "info")
-            return
-        if getattr(prof, "ai_bg_remove", False):
-            prof.ai_bg_remove = False
-            self.library.save(); self.mark_dirty()
-            self.refresh_inspector(); self.rerender_layers()
-            self.statusBar().showMessage(f"ШІ-видалення фону вимкнено для «{prof.name}»", 3000)
-            return
-
-        from core.ai_bg import has_rembg, install_rembg, remove_bg_ai
-        if not has_rembg():
-            if not ask_confirm(self, "ШІ-видалення фону",
-                               "Для автоматичного видалення будь-якого фону потрібна ШІ-бібліотека rembg (+ ~180 МБ).\n\nВстановити її автоматично зараз?"):
-                return
-            run_job(self, "Встановлення ШІ-модуля", lambda prog, can: (prog(0.15, "Встановлення rembg[cpu] та onnxruntime…"), install_rembg(), prog(1.0, "Готово!")))
-            import importlib; importlib.invalidate_caches()
-            if not has_rembg():
-                return
-
-        if getattr(prof, "ai_cutout_path", "") and os.path.exists(prof.ai_cutout_path):
-            prof.ai_bg_remove = True
-            self.library.save(); self.mark_dirty()
-            self.refresh_inspector(); self.rerender_layers()
-            return
-
-        res_holder = {}
-        def job(progress, cancel):
-            out = remove_bg_ai(prof.path, progress_cb=progress, cancel=cancel)
-            res_holder["out"] = out
-        run_job(self, "ШІ-видалення фону", job)
-        if "out" in res_holder and os.path.exists(res_holder["out"]):
-            prof.ai_cutout_path = res_holder["out"]
-            prof.ai_bg_remove = True
-            self.library.save(); self.mark_dirty()
-            self.refresh_inspector(); self.rerender_layers()
-            self.statusBar().showMessage(f"ШІ прибрав фон для «{prof.name}»", 3500)
+    def clamp_placements_to_clips(self) -> int:
+        """Старі проєкти: поява довша за кліп плашки обрізається (плашки не зациклюються). Повертає кількість змін."""
+        n = 0
+        for pl in self.project.placements:
+            m = self._banner_max_dur(self.profile_of(pl.profile_id))
+            if m is not None and pl.duration > m + 1e-6:
+                pl.duration = m; n += 1
+        return n
 
     def open_banner_editor(self):
         prof = self.cur_profile()

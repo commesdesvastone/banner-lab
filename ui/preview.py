@@ -262,7 +262,7 @@ class BannerLayer:
         self._clip_pm: dict[int, QPixmap] = {}
         self._geom = None            # (full_w, full_h, off_x, off_y) у пікселях поточного pixmap
         self.player = QMediaPlayer(); self.audio = QAudioOutput(); self.player.setAudioOutput(self.audio)
-        self.sink = QVideoSink(); self.player.setVideoSink(self.sink); self.player.setLoops(-1)
+        self.sink = QVideoSink(); self.player.setVideoSink(self.sink)   # без зациклення: поява не довша за кліп
         self.sink.videoFrameChanged.connect(self.on_frame)
         self.item = BannerItem(self); self.item.setZValue(10); self.item.hide()
         ctx.scene.addItem(self.item)
@@ -274,8 +274,6 @@ class BannerLayer:
         return self.ctx.profile_of(pl.profile_id) if pl else None
 
     def _clip_source(self, prof):
-        if getattr(prof, "ai_bg_remove", False) and getattr(prof, "ai_cutout_path", "") and os.path.exists(prof.ai_cutout_path):
-            return prof.ai_cutout_path, False
         return prof.path, prof.key_enabled
 
     def ensure_clip(self):
@@ -353,7 +351,7 @@ class BannerLayer:
         self._last_pts = pts
         prof = self._profile()
         if prof:
-            ckey = (pts, getattr(prof, 'ai_bg_remove', False), prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
+            ckey = (pts, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
             cached = self._pm_cache.get(ckey)
             if cached is not None:
                 self._geom = None
@@ -378,25 +376,18 @@ class BannerLayer:
         prof = self._profile()
         if not prof: return
         self._geom = None
-        ckey = (self._last_pts, getattr(prof, 'ai_bg_remove', False), prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
+        ckey = (self._last_pts, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
         cached = self._pm_cache.get(ckey) if self._last_pts >= 0 else None
         if cached is not None:
             self.item.setPixmap(cached)
             self.apply_geometry()
             return
-        ai_on = bool(getattr(prof, "ai_bg_remove", False) and getattr(prof, "ai_cutout_path", "") and os.path.exists(prof.ai_cutout_path))
-        if ai_on:
-            img = self.last.convertToFormat(QImage.Format.Format_RGBA8888)
-            w, h, bpl = img.width(), img.height(), img.bytesPerLine()
-            rgba = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 4].reshape(h, w, 4).copy()
-            self.raw_rgb = rgba[:, :, :3]
-        else:
-            img = self.last.convertToFormat(QImage.Format.Format_RGB888)
-            w, h, bpl = img.width(), img.height(), img.bytesPerLine()
-            arr = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)
-            self.raw_rgb = arr
-            rgba = apply_key(arr, prof.key_color, prof.intensity, prof.shadows) if prof.key_enabled \
-                else np.dstack([arr, np.full((h, w), 255, np.uint8)])
+        img = self.last.convertToFormat(QImage.Format.Format_RGB888)
+        w, h, bpl = img.width(), img.height(), img.bytesPerLine()
+        arr = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)
+        self.raw_rgb = arr
+        rgba = apply_key(arr, prof.key_color, prof.intensity, prof.shadows) if prof.key_enabled \
+            else np.dstack([arr, np.full((h, w), 255, np.uint8)])
         rgba = np.ascontiguousarray(rgba)
         pm = QPixmap.fromImage(QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy())
         if self._last_pts >= 0 and len(self._pm_cache) < 300:
@@ -443,18 +434,21 @@ class BannerLayer:
         self.audio.setMuted(not audio)
         if abs(self.player.playbackRate() - speed) > 0.01:
             self.player.setPlaybackRate(max(0.25, min(4.0, speed)))
-        dur = max(1, self.player.duration())
         if self.player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
-            pos_ms = int((trim_start + local_t * speed) * 1000) % dur
-            self.player.setPosition(pos_ms); self.player.play()
+            self.player.setPosition(self._clip_pos_ms(local_t, trim_start, speed)); self.player.play()
 
     def seek_still(self, local_t, trim_start=0.0, speed=1.0):
         self.audio.setMuted(True)
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState: self.player.pause()
         if abs(local_t - self.last_local) > 0.04:
             self.last_local = local_t
-            dur = max(1, self.player.duration())
-            self.player.setPosition(int((trim_start + local_t * speed) * 1000) % dur)
+            self.player.setPosition(self._clip_pos_ms(local_t, trim_start, speed))
+
+    def _clip_pos_ms(self, local_t, trim_start, speed) -> int:
+        """Позиція у файлі плашки; без зациклення — як в експорті (останній кадр, а не початок)."""
+        pos = int((trim_start + local_t * speed) * 1000)
+        dur = self.player.duration()
+        return min(pos, dur - 1) if dur > 0 else pos
 
     def dispose(self):
         self._pm_cache.clear(); self._clip_pm.clear(); self.clip = None

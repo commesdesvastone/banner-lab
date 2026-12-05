@@ -6,8 +6,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from .models import Project, PAUSE
-from .probe import probe, find_speech_pauses, find_scene_cuts
+from .probe import probe, find_speech_pauses
 from .pattern import auto_fill_profile
+from .timing import clip_play_length
 from .exporter import export_one, detect_best_encoder
 from .applog import get_logger
 
@@ -51,7 +52,7 @@ def render_name(template: str, video_path: str, profile_names: list, index: int)
     return safe_filename(name, stem + "_banners")
 
 
-def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = "{profile}", scene_cuts: bool = False):
+def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = "{profile}"):
     """Список (src, out, project, info). Імена файлів визначаються тут, послідовно, щоб не було колізій."""
     used_names: set = set()
     jobs: list = []
@@ -66,14 +67,22 @@ def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = 
                     spts = find_speech_pauses(f)
                 pls.extend(auto_fill_profile(up, info.duration, getattr(up, "auto_mode", PAUSE),
                                              silence_points=spts, snap_radius=1.5,
-                                             scene_cuts=find_scene_cuts(f) if scene_cuts else None))
+                                             max_duration=_clip_len(up)))
         pnames = [profs[pid].name for pid in dict.fromkeys(p.profile_id for p in pls) if pid in profs]
         base = render_name(name_template, f, pnames, len(jobs))
         jobs.append((f, unique_out_path(folder, base, used_names), Project(video_path=f, placements=pls), info))
     return jobs
 
 
-def run_batch(jobs, profs, progress, cancel: threading.Event, workers: int | None = None, smart: bool = True,
+def _clip_len(prof) -> float | None:
+    try:
+        raw = probe(prof.path).duration
+    except Exception:
+        return None
+    return clip_play_length(raw, prof.trim_start, prof.trim_end, prof.speed)
+
+
+def run_batch(jobs, profs, progress, cancel: threading.Event, workers: int | None = None,
               item_cb=None, draft: bool = False, loudness: bool = False):
     """progress(fraction, message); item_cb(index, fraction, state) — state: 'work' | 'done' | 'error: ...'.
     Кидає RuntimeError із переліком невдалих файлів наприкінці."""
@@ -96,7 +105,7 @@ def run_batch(jobs, profs, progress, cancel: threading.Event, workers: int | Non
         if cancel.is_set():
             raise RuntimeError("скасовано")
         name = Path(src).name
-        label = export_one(pr, profs, info, out, lambda v: report(i, v, name), cancel, smart=smart, draft=draft, loudness=loudness)
+        label = export_one(pr, profs, info, out, lambda v: report(i, v, name), cancel, draft=draft, loudness=loudness)
         with lock:
             done[0] += 1
         report(i, 1.0, name)

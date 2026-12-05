@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (QFileDialog)
 from PySide6.QtMultimedia import QMediaPlayer
 
 from core.models import PAUSE
+from core.timing import (banner_envelope, banner_opacity, banner_y_offset, dim_factor, output_time,
+                         visible_window)
 from core.probe import probe
 from .timeline import fmt_time
 from .preview import BannerLayer
@@ -192,13 +194,20 @@ class PlaybackMixin:
         lay.pid = p.id
         prof = self.profile_of(p.profile_id)
         if prof:
-            if getattr(prof, "ai_bg_remove", False) and getattr(prof, "ai_cutout_path", "") and os.path.exists(prof.ai_cutout_path):
-                lay.set_source(prof.ai_cutout_path)
-            else:
-                pp = self.proxies.path_for(prof.path, "banner")
-                if pp is None: self.proxies.request(prof.path, "banner")
-                lay.set_source(pp or prof.path)
+            pp = self.proxies.path_for(prof.path, "banner")
+            if pp is None: self.proxies.request(prof.path, "banner")
+            lay.set_source(pp or prof.path)
         return lay
+
+    def _output_shift_now(self, pauses) -> float:
+        """Скільки секунд пауз уже «вставлено» до поточного моменту (як у готовому відео)."""
+        shift = 0.0
+        for q in pauses:
+            if q is self.pause_ctx:
+                shift += min(q.duration, self.pause_clock.elapsed() / 1000.0)
+            elif q.id in self.done_pauses:
+                shift += q.duration
+        return shift
 
     def update_layers(self, pos, playing):
         items = list(self.project.placements)
@@ -209,6 +218,12 @@ class PlaybackMixin:
         for k in [k for k in self.layers if k not in alive_profs]:
             self.layers.pop(k).dispose()
 
+        # Overlay живе у ВИХІДНОМУ часі (паузи зсувають його, як в експорті): local = out(now) - out(start)
+        pauses = [q for q in self.project.placements if q.mode == PAUSE and q.duration > 0
+                  and (pr_ := self.profile_of(q.profile_id)) is not None and os.path.exists(pr_.path)]
+        pause_spans = [(q.start, q.duration) for q in pauses]
+        out_now = pos + self._output_shift_now(pauses)
+
         best_by_prof = {}
         for p in items:
             prof = self.profile_of(p.profile_id)
@@ -218,7 +233,8 @@ class PlaybackMixin:
                 local = self.pause_clock.elapsed() / 1000.0 if active else 0.0
                 near = (not playing) and p.start <= pos < p.start + 0.05
             else:
-                local = pos - p.start; active = p.start <= pos < p.start + p.duration; near = False
+                win_a, win_b = visible_window(output_time(p.start, pause_spans), p.duration)
+                local = out_now - win_a; active = win_a <= out_now < win_b; near = False
             if p.id == GHOST: active, local = False, 0.0
             show = active or near or p.id == GHOST or (self._ghost_visible and p.id == self.selected_id)
             if not show: continue
@@ -236,29 +252,12 @@ class PlaybackMixin:
             lay = self.layer_for(p); r = p.resolved(prof); op = 1.0; y_off = 0.0
             if active:
                 D = p.duration
-                fi, fo = r["fade_in"], r["fade_out"]
-                anim = r.get("anim_type", "none") or "none"
-                ad = min(float(r.get("anim_dur", 0.25) or 0.25), D / 2.2)
-                if anim == "fade" and ad > 0.01:
-                    fi = max(fi, ad); fo = max(fo, ad)
-                elif anim in ("slide_up", "slide_down", "pop") and ad > 0.01:
-                    fi = max(fi, min(ad, 0.2))
-                if fi > 0: op = min(op, local / fi)
-                if fo > 0: op = min(op, (D - local) / fo)
-                op = max(0.0, min(1.0, op))
-                if anim == "slide_up" and ad > 0.01 and local < ad:
-                    y_off = 0.08 * ((1.0 - local / ad) ** 2)
-                elif anim == "slide_down" and ad > 0.01 and local < ad:
-                    y_off = -0.08 * ((1.0 - local / ad) ** 2)
-                elif anim == "pop" and ad > 0.01 and local < ad:
-                    y_off = -0.03 * math.sin((local / ad) * math.pi)
+                env = banner_envelope(D, r)          # та сама функція, що в core/exporter.py
+                op = banner_opacity(env, local)
+                y_off = banner_y_offset(env, local)
                 dim_pct = int(r.get("bg_dim", 0) or 0)
                 if dim_pct > 0:
-                    df = min(float(r.get("bg_dim_fade", 0.25) or 0.0), D / 2.2)
-                    fac = 1.0
-                    if df > 0.01:
-                        fac = min(1.0, local / df, (D - local) / df)
-                    scrim_op = max(scrim_op, (dim_pct / 100.0) * max(0.0, fac))
+                    scrim_op = max(scrim_op, (dim_pct / 100.0) * dim_factor(env, local))
                 if p.mode == PAUSE and r.get("bg_zoom") and D > 0.05:
                     zp = float(r.get("bg_zoom_pct", 4.0) or 0.0)
                     if zp > 0.05:
@@ -302,7 +301,7 @@ class PlaybackMixin:
     def toggle_timeline(self, on: bool):
         self.tl_wrap.setVisible(on)
         self.btn_tl_toggle.setText("Таймлайн ▴" if on else "Таймлайн ▾")
-        self._save_state() if hasattr(self, "k_smart") else None
+        self._save_state() if hasattr(self, "k_fast") else None
         if on:
             QTimer.singleShot(0, lambda: self.timeline.fit(max(300, self.tl_scroll.viewport().width())))
 

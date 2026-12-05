@@ -99,4 +99,35 @@ QTest.mouseRelease(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModif
 print("timeline start", s0, "->", pl.start, "undo", u0, "->", len(w._undo_stack))
 assert len(w._undo_stack) == u0 + 1 and pl.start != s0
 print("[OK] preview/timeline wiring via EditorContext + signals (real Qt, offscreen)")
+# --- прев'ю бере фейди з core/timing.py (як експорт): fade_out довший за D/2 обрізається до D/2
+from core.timing import banner_envelope, banner_opacity
+pl.fade_in, pl.fade_out = 0.0, 5.0
+for loc in (0.5, 1.2, 1.8):
+    w.seek(pl.start + loc, throttle=False); app.processEvents()
+    exp = banner_opacity(banner_envelope(pl.duration, pl.resolved(w.profile_of(pl.profile_id))), loc)
+    print("opacity", loc, round(lay.item.opacity(), 3), "expected", round(exp, 3))
+    assert abs(lay.item.opacity() - exp) < 0.03, (loc, lay.item.opacity(), exp)
+pl.fade_out = None
+# --- повний екран: та сама сцена, плашка одна, редагування працює
+from ui.preview import BannerItem
+w.seek(pl.start + 0.5, throttle=False); app.processEvents()
+w.btn_fullscreen.toggle(); app.processEvents(); QTest.qWait(100)
+assert w._preview_fs and not w.left_card.isVisible() and not w.right_card.isVisible() and not w.tl_wrap.isVisible()
+assert w.btn_safe_zone.isVisible(), "Safe-zone доступна на весь екран"
+shown = [i for i in w.scene.items() if isinstance(i, BannerItem) and i.isVisible()]
+assert len(shown) == 1, f"плашка має малюватись один раз, а не {len(shown)}"
+it = shown[0]; center = it.mapToScene(it.boundingRect().center())
+cx0, cy0 = w.current_item_pos(pl.id)
+it.mousePressEvent(sev(QEvent.Type.GraphicsSceneMousePress, center))
+it.mouseMoveEvent(sev(QEvent.Type.GraphicsSceneMouseMove, center + QPointF(-W * 0.1, H * 0.05), mods=Qt.KeyboardModifier.ShiftModifier))
+it.mouseReleaseEvent(sev(QEvent.Type.GraphicsSceneMouseRelease, center))
+cx1, cy1 = w.current_item_pos(pl.id); print("fullscreen move", (cx0, cy0), "->", (cx1, cy1))
+assert abs(cx1 - (cx0 - 0.1)) < 0.02 and abs(cy1 - (cy0 + 0.05)) < 0.02
+w.btn_safe_zone.setChecked(True); assert w.safe_zone.isVisible(); w.btn_safe_zone.setChecked(False)
+w.btn_fullscreen.setChecked(False); app.processEvents()
+assert not w._preview_fs and w.left_card.isVisible() and w.right_card.isVisible() and w.tl_wrap.isVisible()
+print("[OK] fullscreen preview edits the same banner (drawn once), Safe-zone, exit restores panels")
+# --- ручне додавання в останні 12 с відео — відмова
+assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
+print("[OK] manual placement refused inside the tail guard")
 os._exit(0)

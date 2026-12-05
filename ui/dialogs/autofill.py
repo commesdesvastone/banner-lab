@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QDialog, QFormLayout, QDoubleSpinBox, QComboBox, 
                                QLabel)
 from core.models import PAUSE, OVERLAY
 from core.probe import probe
+from core.timing import clip_play_length, TAIL_GUARD_S
 
 
 class AutoFillDialog(QDialog):
@@ -33,15 +34,14 @@ class AutoFillDialog(QDialog):
         def sp(val, lo=0.0, hi=36000.0):
             s = QDoubleSpinBox(); s.setRange(lo, hi); s.setDecimals(1); s.setSingleStep(0.5); s.setValue(val); return s
 
-        max_ban_dur = 600.0
+        clip_len = None
         try:
             if profile.path and os.path.exists(profile.path):
-                b_len = probe(profile.path).duration
-                eff = (b_len - getattr(profile, "trim_start", 0.0) - getattr(profile, "trim_end", 0.0)) / max(0.25, getattr(profile, "speed", 1.0))
-                if eff >= 0.2:
-                    max_ban_dur = round(eff, 2)
+                clip_len = clip_play_length(probe(profile.path).duration, profile.trim_start, profile.trim_end, profile.speed)
         except Exception:
-            pass
+            clip_len = None
+        self.clip_len = clip_len                       # None — без обмеження (зображення / невідомо)
+        max_ban_dur = clip_len if clip_len is not None else 600.0
         self._max_ban_dur = max_ban_dur
         self.dur = sp(min(profile.default_duration, max_ban_dur), 0.2, max_ban_dur)
         self.start = sp(getattr(profile, "auto_start", 5.0), 0.0, max(0.0, video_duration))
@@ -69,18 +69,15 @@ class AutoFillDialog(QDialog):
         sp_row = QWidget(); sph = QHBoxLayout(sp_row); sph.setContentsMargins(0, 0, 0, 0); sph.setSpacing(6)
         sph.addWidget(self.smart_pause, 1); sph.addWidget(QLabel("±")); sph.addWidget(self.snap_rad); sph.addWidget(QLabel("с"))
         f.addRow(sp_row)
-        self.scene_cuts = QCheckBox("Враховувати зміну сцени (склейки)")
-        self.scene_cuts.setToolTip("Плашка стає на склейку відео, якщо поруч немає паузи в мовленні.\n"
-                                   "Аналіз займає кілька секунд на довгих відео.")
-        self.scene_cuts.setChecked(True)
-        f.addRow(self.scene_cuts)
 
         self.replace = QCheckBox("Замінити попередні появи цього профілю")
         self.replace.setChecked(True)
         f.addRow(self.replace)
         lay.addLayout(f)
 
-        note = QLabel("Ці параметри зберігаються окремо для кожного профілю.")
+        note = QLabel(f"Ці параметри зберігаються окремо для кожного профілю. "
+                      f"В останні {TAIL_GUARD_S:g} с відео плашки не ставляться.")
+        note.setWordWrap(True)
         note.setStyleSheet("color:#7b8299; font-size:12px;")
         lay.addWidget(note)
 

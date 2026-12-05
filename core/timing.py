@@ -1,0 +1,135 @@
+"""Спільна математика часу плашок — ОДНА для прев'ю і експорту.
+
+Тут немає Qt і FFmpeg: лише чисті функції. `ui/mw_playback.py` і `core/exporter.py` беруть звідси
+тривалість фейдів, анімації й затемнення, межі видимості, захисний «хвіст» відео й максимальну
+тривалість плашки (без зациклення). Так прев'ю показує рівно те, що буде в готовому відео.
+"""
+from __future__ import annotations
+import math
+from dataclasses import dataclass
+from .models import PAUSE
+
+TAIL_GUARD_S = 12.0          # в останні 12 с відео плашки не ставимо (ні авто, ні вручну)
+MIN_PLACE_DUR = 0.25         # коротша поява не має сенсу
+SLIDE_ANIMS = ("slide_up", "slide_down", "pop")
+
+
+# --- фейди, анімація, затемнення ------------------------------------------------------------
+
+@dataclass(frozen=True)
+class BannerEnvelope:
+    """Часові параметри однієї появи в ЛОКАЛЬНОМУ часі плашки (0 = перший кадр плашки)."""
+    duration: float
+    fade_in: float           # остаточна тривалість появи (з урахуванням анімації)
+    fade_out: float          # остаточна тривалість зникнення
+    anim: str
+    anim_dur: float          # 0, якщо анімації немає
+    dim_fade: float          # плавний вхід/вихід затемнення фону (0 — різко)
+
+    @property
+    def fade_out_start(self) -> float:
+        return self.duration - self.fade_out
+
+
+def banner_envelope(duration: float, r: dict) -> BannerEnvelope:
+    """r — результат Placement.resolved(profile). Ті самі обмеження, що завжди були в експорті:
+    фейд не довший за половину появи, анімація — не довша за D/2.2."""
+    D = max(0.0, float(duration))
+    anim = r.get("anim_type", "none") or "none"
+    ad = min(float(r.get("anim_dur", 0.25) or 0.25), D / 2.2)
+    fi = min(max(0.0, float(r.get("fade_in", 0.0) or 0.0)), D / 2)
+    fo = min(max(0.0, float(r.get("fade_out", 0.0) or 0.0)), D / 2)
+    if anim == "fade" and ad > 0.01:
+        fi = max(fi, ad); fo = max(fo, ad)
+    elif anim in SLIDE_ANIMS and ad > 0.01:
+        fi = max(fi, min(ad, 0.2))
+    if not (anim in ("fade", *SLIDE_ANIMS) and ad > 0.01):
+        ad = 0.0
+    df = min(float(r.get("bg_dim_fade", 0.25) or 0.0), D / 2.2)
+    return BannerEnvelope(D, fi, fo, anim, ad, df if df > 0.01 else 0.0)
+
+
+def banner_opacity(env: BannerEnvelope, local: float) -> float:
+    """Непрозорість плашки в локальний момент (як alpha-fade в експорті); поза [0, D] — 0."""
+    if local < 0.0 or local > env.duration:
+        return 0.0
+    op = 1.0
+    if env.fade_in > 0:
+        op = min(op, local / env.fade_in)
+    if env.fade_out > 0:
+        op = min(op, (env.duration - local) / env.fade_out)
+    return max(0.0, min(1.0, op))
+
+
+def banner_y_offset(env: BannerEnvelope, local: float) -> float:
+    """Зсув по вертикалі (частка висоти кадру) для анімацій slide_up / slide_down / pop."""
+    ad = env.anim_dur
+    if ad <= 0.01 or local < 0.0 or local >= ad:
+        return 0.0
+    if env.anim == "slide_up":
+        return 0.08 * (1.0 - local / ad) ** 2
+    if env.anim == "slide_down":
+        return -0.08 * (1.0 - local / ad) ** 2
+    if env.anim == "pop":
+        return -0.03 * math.sin(local / ad * math.pi)
+    return 0.0
+
+
+def dim_factor(env: BannerEnvelope, local: float) -> float:
+    """0..1 — яка частка затемнення фону діє в цей момент."""
+    if local < 0.0 or local > env.duration:
+        return 0.0
+    if env.dim_fade <= 0.0:
+        return 1.0
+    return max(0.0, min(1.0, local / env.dim_fade, (env.duration - local) / env.dim_fade))
+
+
+# --- вихідний час (паузи подовжують відео) ----------------------------------------------------
+
+def output_time(source_t: float, pauses: list[tuple[float, float]]) -> float:
+    """Час джерела → час готового відео. pauses: [(start, duration)] Pause-появ.
+    Пауза в момент s уже «відбулася» для s (як `out_time_of_source` у експорті)."""
+    return source_t + sum(d for s, d in pauses if s <= source_t + 1e-9)
+
+
+def visible_window(out_start: float, duration: float) -> tuple[float, float]:
+    """[початок, кінець) видимості плашки у вихідному часі."""
+    return out_start, out_start + max(0.0, duration)
+
+
+# --- тривалість плашки = не довше за сам кліп ----------------------------------------------
+
+def clip_play_length(raw_duration: float | None, trim_start: float = 0.0, trim_end: float = 0.0,
+                     speed: float = 1.0) -> float | None:
+    """Скільки секунд плашка може йти без зациклення (з обрізкою і швидкістю).
+    None — тривалості немає (статичне зображення): обмеження не застосовується."""
+    if raw_duration is None or raw_duration <= 0.05 or raw_duration >= 35999.0:
+        return None
+    spd = max(0.25, min(4.0, float(speed or 1.0)))
+    eff = (raw_duration - max(0.0, trim_start) - max(0.0, trim_end)) / spd
+    return max(0.2, round(eff, 2))
+
+
+def clamp_duration(duration: float, max_len: float | None) -> float:
+    return duration if max_len is None else min(duration, max_len)
+
+
+# --- захисний хвіст відео -----------------------------------------------------------------
+
+def tail_guard_start(video_duration: float, guard: float = TAIL_GUARD_S) -> float:
+    """Найпізніший допустимий момент: усе, що після нього, — заборонена зона."""
+    return max(0.0, video_duration - guard)
+
+
+def fit_before_tail(start: float, duration: float, mode: str, video_duration: float,
+                    guard: float = TAIL_GUARD_S) -> float | None:
+    """Тривалість, з якою поява не заходить у останні `guard` секунд, або None — ставити не можна.
+    Pause зупиняє відео в момент start — достатньо, щоб start був до зони.
+    Overlay іде поверх відео — його кінець обрізається до початку зони."""
+    limit = tail_guard_start(video_duration, guard)
+    if start >= limit - 1e-6:
+        return None
+    if mode == PAUSE:
+        return duration
+    d = min(duration, round(limit - start, 2))
+    return d if d >= MIN_PLACE_DUR else None

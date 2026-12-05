@@ -9,3 +9,4 @@
 | [0001](0001-stack.md) | Стек: Python + PySide6 + FFmpeg | Прийнято |
 | [0002](0002-layers.md) | Шари core / ui і правила залежностей | Прийнято |
 | [0003](0003-quality-gates.md) | Журнал помилок, дисковий кеш прев'ю, еталони експорту, ruff/mypy, CI | Прийнято |
+| [0004](0004-single-timing-no-smart-copy.md) | Одна математика часу (core/timing.py), без Smart Copy і окремого вікна прев'ю | Прийнято |

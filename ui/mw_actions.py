@@ -110,7 +110,7 @@ class ActionsMixin:
             except Exception:
                 warnings = []
         dlg = ExportDialog(self, files, dict(self.library.profiles), saved_map, used_profs, single_out=single_out,
-                           smart_default=self.k_smart.isChecked(), ui_state=self._ui_state, warnings=warnings)
+                           ui_state=self._ui_state, warnings=warnings)
         dlg.exec()
         self._save_state()
 

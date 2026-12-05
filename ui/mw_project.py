@@ -2,12 +2,12 @@
 (Частина MainWindow; методи працюють з тим самим self.)"""
 import copy
 import os
-from PySide6.QtWidgets import (QFileDialog,
-                               QApplication)
+from PySide6.QtWidgets import QFileDialog
 
 from core.models import Project, Placement, new_id
 from core.probe import find_speech_pauses
 from core.pattern import auto_fill_profile
+from core.timing import TAIL_GUARD_S, clamp_duration, fit_before_tail
 from .dialogs import AutoFillDialog, show_notice
 from .common import GHOST
 
@@ -51,10 +51,14 @@ class ProjectMixin:
 
     def paste_placement(self):
         if not self._clipboard_pl or not self.info: return
-        self.push_undo()
         c = copy.deepcopy(self._clipboard_pl)
         c.id = new_id()
         c.start = round(self.cur_time(), 2)
+        fitted = self._fit_manual(c.start, c.duration, c.mode)
+        if fitted is None:
+            return
+        c.duration = fitted
+        self.push_undo()
         self.project.placements.append(c)
         self.selected_id = c.id
         self.mark_dirty(); self.refresh_all()
@@ -119,7 +123,10 @@ class ProjectMixin:
         self.selected_id = None; self.refresh_profiles()
         if pr.video_path and os.path.exists(pr.video_path): self.load_video(pr.video_path)
         else: show_notice(self, "Проєкт", f"Відео не знайдено:\n{pr.video_path}\nВідкрийте його через «＋ Відео».", "warn")
-        self.dirty = False; self.refresh_all()
+        n_clamped = self.clamp_placements_to_clips()     # старі проєкти: поява не довша за кліп плашки
+        self.dirty = bool(n_clamped); self.refresh_all()
+        if n_clamped:
+            self.statusBar().showMessage(f"Тривалість {n_clamped} появ скорочено до довжини кліпу плашки", 6000)
         self._remember_recent(path)
 
     def _remember_recent(self, path: str):
@@ -138,26 +145,14 @@ class ProjectMixin:
         d = AutoFillDialog(self, p, self.info.duration, getattr(p, "auto_mode", self.mode_new))
         if not d.exec(): return
         self.library.save()
-        if d.action in ("full", "single"): self.push_undo()
+        if d.action == "full": self.push_undo()
         if d.action == "full":
             if d.replace.isChecked():
                 self.project.placements = [x for x in self.project.placements if x.profile_id != p.id]
             spts = self._get_silence_points(self.orig_video) if d.smart_pause.isChecked() else None
             rad = d.snap_rad.value() if d.smart_pause.isChecked() else 0.0
-            cuts = None
-            if getattr(d, "scene_cuts", None) is not None and d.scene_cuts.isChecked():
-                rad = rad or 1.5
-                if self.orig_video not in self._cuts_cache:
-                    self.statusBar().showMessage("Шукаю склейки у відео…")
-                    QApplication.processEvents()
-                    from core.probe import find_scene_cuts
-                    self._cuts_cache[self.orig_video] = find_scene_cuts(self.orig_video)
-                cuts = self._cuts_cache[self.orig_video]
-                self._ui_state["autofill_scene"] = True
-            else:
-                self._ui_state["autofill_scene"] = False
             pls = auto_fill_profile(p, self.info.duration, p.auto_mode, silence_points=spts, snap_radius=rad,
-                                    scene_cuts=cuts)
+                                    max_duration=self._banner_max_dur(p))
             self.project.placements.extend(pls)
             self.selected_id = None
             # Якщо є пачка відео — також автоматично підлаштовуємо під довжину кожного відео в пачці!
@@ -167,9 +162,24 @@ class ProjectMixin:
             self.statusBar().showMessage(f"Додано {len(pls)} появ «{p.name}» на всю довжину відео", 4000)
         elif d.action == "single":
             t = round(self.cur_time(), 2)
-            pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=p.default_duration)
+            dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
+            fitted = self._fit_manual(t, dur, p.auto_mode)
+            if fitted is None:
+                return
+            self.push_undo()
+            pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=fitted)
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
+
+    def _fit_manual(self, start: float, duration: float, mode: str) -> float | None:
+        """Ручне додавання: в останні TAIL_GUARD_S с відео не ставимо (статус-повідомлення); Overlay обрізаємо до зони."""
+        if not self.info:
+            return duration
+        fitted = fit_before_tail(start, duration, mode, self.info.duration)
+        if fitted is None:
+            self.statusBar().showMessage(
+                f"Плашку не додано: в останні {TAIL_GUARD_S:g} с відео плашки не ставляться", 5000)
+        return fitted
 
     def delete_placement(self, pid):
         self.push_undo()
@@ -184,8 +194,12 @@ class ProjectMixin:
     def duplicate_placement(self, pid):
         p = self.placement_by_id(pid)
         if not p: return
-        self.push_undo()
         c = copy.deepcopy(p); c.id = new_id(); c.start = round(p.start + p.duration + 0.5, 2)
+        fitted = self._fit_manual(c.start, c.duration, c.mode)
+        if fitted is None:
+            return
+        c.duration = fitted
+        self.push_undo()
         self.project.placements.append(c); self.selected_id = c.id; self.mark_dirty(); self.refresh_all()
 
     def select_placement(self, pid):

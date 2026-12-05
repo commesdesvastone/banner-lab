@@ -1,4 +1,4 @@
-"""Перевірки оптимізацій експорту: обрізка полів плашки, eq-затемнення, Smart Copy, паралельна пачка.
+"""Перевірки оптимізацій експорту: обрізка полів плашки, eq-затемнення, export_one, паралельна пачка.
 Запуск: python tests/test_pipeline.py
 """
 import os
@@ -67,10 +67,10 @@ assert 0.42 < ratio < 0.62, ratio
 assert np.abs(frame(main, 1.0) - frame(o_d, 1.0)).mean() < 2.0   # поза вікном — без змін
 print(f"[OK] eq dimming 50% -> brightness ratio {ratio:.2f}")
 
-# 3. Smart Copy: правильна тривалість, без помилок декодування
+# 3. export_one: правильна тривалість, без помилок декодування, точна кількість кадрів
 pr_l = Project(video_path=long_, placements=[Placement(profile_id=prof.id, mode=PAUSE, start=10, duration=2),
                                              Placement(profile_id=prof.id, mode=OVERLAY, start=30, duration=2)])
-o_s = os.path.join(tmp, "smart.mp4")
+o_s = os.path.join(tmp, "full_long.mp4")
 label = export_one(pr_l, {prof.id: prof}, probe(long_), o_s)
 oi = probe(o_s)
 assert abs(oi.duration - 42.0) < 0.35, oi.duration
@@ -80,11 +80,6 @@ assert frame(o_s, 11.0)[:, :, 0].mean() > frame(long_, 10.0)[:, :, 0].mean() - 5
 nf = subprocess.run([find_tool("ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries",
                      "stream=nb_read_frames", "-of", "csv=p=0", o_s], capture_output=True, text=True).stdout.strip()
 assert int(nf) == 42 * 30, nf          # жодного зайвого/втраченого кадру на стиках
-o_f = os.path.join(tmp, "full.mp4")
-export_one(pr_l, {prof.id: prof}, probe(long_), o_f, smart=False)
-for t in (5.0, 11.0, 20.0, 31.0, 39.0):
-    d = np.abs(frame(o_s, t) - frame(o_f, t)).mean()
-    assert d < 2.0, ("smart vs full frame mismatch", t, d)
 print("[OK] export_one:", label, f"duration {oi.duration:.2f}")
 
 # 4. Пачка паралельно (2 потоки), унікальні імена, прогрес до 1.0
@@ -135,7 +130,7 @@ sh("-f", "lavfi", "-i", "color=c=0x00FF00:s=360x640:r=30:d=3", "-f", "lavfi", "-
 pa = BannerProfile(name="A", path=ban_a, scale=0.5)
 pr_a = Project(video_path=main, placements=[Placement(profile_id=pa.id, mode=OVERLAY, start=4, duration=3, audio=True)])
 o_a = os.path.join(tmp, "duck.mp4")
-export_one(pr_a, {pa.id: pa}, info, o_a, smart=False)
+export_one(pr_a, {pa.id: pa}, info, o_a)
 def band(path, ss, f0):
     raw = subprocess.run([FF, "-v", "error", "-ss", str(ss), "-t", "1", "-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
                          capture_output=True).stdout
@@ -146,29 +141,24 @@ ratio_db = 20 * np.log10(band(o_a, 5.0, 440) / band(o_a, 1.0, 440))
 assert -15 < ratio_db < -9, ratio_db
 print(f"[OK] Ducking under overlay banner audio: {ratio_db:.1f} dB")
 o_l = os.path.join(tmp, "loud.mp4")
-export_one(pr_a, {pa.id: pa}, info, o_l, smart=False, loudness=True)
+export_one(pr_a, {pa.id: pa}, info, o_l, loudness=True)
 r = subprocess.run([FF, "-nostats", "-i", o_l, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
 import re as _re
 lufs = float(_re.findall(r"I:\s+(-?[\d.]+) LUFS", r)[-1])
 assert -15.5 < lufs < -12.5, lufs
 print(f"[OK] Loudness normalised: {lufs:.1f} LUFS")
-o_ls = os.path.join(tmp, "loud_smart.mp4")
+o_ls = os.path.join(tmp, "loud_long.mp4")
 lab_ls = export_one(Project(video_path=long_, placements=pr_l.placements), {prof.id: prof}, probe(long_), o_ls, loudness=True)
 r = subprocess.run([FF, "-nostats", "-i", o_ls, "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
 lufs2 = float(_re.findall(r"I:\s+(-?[\d.]+) LUFS", r)[-1])
 assert -15.5 < lufs2 < -12.5 and abs(probe(o_ls).duration - 42.0) < 0.35, (lufs2, lab_ls)
-print(f"[OK] Loudness with Smart Copy: {lufs2:.1f} LUFS ({lab_ls})")
-# 8. Перевірка перед експортом і склейки
+print(f"[OK] Loudness on long video: {lufs2:.1f} LUFS ({lab_ls})")
+# 8. Перевірка перед експортом
 from core.checks import check_project
-from core.probe import find_scene_cuts
 low = BannerProfile(name="Низ", path=ban, scale=0.9, cy=1.05)
 w = check_project(Project(video_path=main, placements=[Placement(profile_id=low.id, mode=OVERLAY, start=2, duration=2)]),
                   {low.id: low}, info)
 assert any("знизу" in x for x in w) and any("край" in x for x in w), w
 assert not check_project(pr, {prof.id: prof}, info), check_project(pr, {prof.id: prof}, info)
-cuts_v = os.path.join(tmp, "cuts.mp4")
-sh("-f", "lavfi", "-i", "color=red:s=360x640:d=3:r=30", "-f", "lavfi", "-i", "color=blue:s=360x640:d=4:r=30",
-   "-filter_complex", "[0][1]concat=n=2:v=1:a=0", "-pix_fmt", "yuv420p", cuts_v)
-assert find_scene_cuts(cuts_v) == [3.0], find_scene_cuts(cuts_v)
-print("[OK] Pre-export checks & scene cuts:", len(w), "warnings")
+print("[OK] Pre-export checks:", len(w), "warnings")
 print("\nALL PIPELINE TESTS PASSED")

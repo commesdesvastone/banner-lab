@@ -57,7 +57,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._queue_placements: dict[str, list[Placement]] = {}
         self._clipboard_pl = None
         self._silence_cache: dict[str, list[float]] = {}
-        self._cuts_cache: dict[str, list[float]] = {}
         self._ban_dur_cache: dict[str, float] = {}
         self.setAcceptDrops(True)
 
@@ -155,7 +154,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             "active_template": self.active_template_name,
             "last_profile_id": self.current_profile_id,
             "safe_zone": self.btn_safe_zone.isChecked() if hasattr(self, "btn_safe_zone") else False,
-            "smart_copy": self.k_smart.isChecked() if hasattr(self, "k_smart") else True,
             "timeline": self.btn_tl_toggle.isChecked() if hasattr(self, "btn_tl_toggle") else True,
         })
         self._ui_state.setdefault("github_repo", DEFAULT_REPO)
@@ -203,14 +201,52 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         for b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
             b.setVisible(visible)
 
+    def set_preview_fullscreen(self, on: bool):
+        """Прев'ю на весь екран. Це НЕ окреме вікно: ховаємо панелі навколо того самого QGraphicsView,
+        тож плашка малюється один раз, тими ж шарами (BannerLayer) і редагується тим самим кодом."""
+        if on == getattr(self, "_preview_fs", False):
+            return
+        self._preview_fs = on
+        if on:
+            others = [self._nav_top.itemAt(i).widget() for i in range(self._nav_top.count())]
+            others += [self.queue_bar, self.left_card, self.right_card, self.tl_wrap, self.statusBar(), self.btn_clear_v]
+            self._fs_hidden = [w for w in others if w is not None and w.isVisible()]
+            for w in self._fs_hidden:
+                w.hide()
+            for b in (self.btn_safe_zone, self.btn_fit):
+                b.show()
+            self._fs_prev_state = self.windowState()
+            self.phone_frame.setMaximumWidth(16777215)
+            self.btn_fullscreen.setText("Вийти (Esc)")
+            self.showFullScreen()
+        else:
+            for w in getattr(self, "_fs_hidden", []):
+                w.show()
+            self._fs_hidden = []
+            self.tools_col_set(not self._compact)
+            self.phone_frame.setMaximumWidth(540)
+            self.btn_fullscreen.setText("На весь екран (F)")
+            prev = getattr(self, "_fs_prev_state", Qt.WindowState.WindowNoState)
+            if prev & Qt.WindowState.WindowMaximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        if self.btn_fullscreen.isChecked() != on:
+            self.btn_fullscreen.blockSignals(True); self.btn_fullscreen.setChecked(on); self.btn_fullscreen.blockSignals(False)
+        QTimer.singleShot(60, self._fit_preview)
+
+    def _fit_preview(self):
+        if not self.scene.sceneRect().isEmpty():
+            self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._adapt_header()
 
     def _adapt_header(self):
         """Вузьке вікно: спершу ховаємо назву проєкту, потім підписи другорядних кнопок (лишаються іконки)."""
-        if not hasattr(self, "btn_autofill"):
-            return
+        if not hasattr(self, "btn_autofill") or getattr(self, "_preview_fs", False):
+            return                                   # на весь екран шапка прихована
         w = self.width()
         full = not self._compact
         self.lbl_projname.setVisible(full and w >= 1320)
@@ -267,6 +303,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         if pr.video_path and os.path.exists(pr.video_path):
             self.load_video(pr.video_path)
         self.project = pr; self.project.placements = placements
+        self.clamp_placements_to_clips()     # поява не довша за кліп плашки (без зациклення)
         self.project_path = meta.get("original_path") or None
         self.selected_id = None; self.dirty = True; self.refresh_all()
         self.statusBar().showMessage("Роботу відновлено з автозбереження — збережіть проєкт (Ctrl+S)", 8000)

@@ -47,6 +47,7 @@ class BuildMixin:
 
         # --- 1. Шапка ---
         nav_top = QHBoxLayout(); nav_top.setSpacing(8)
+        self._nav_top = nav_top; self._root_lay = root_lay
         self.logo_icon = QLabel()
         self.logo_icon.setFixedSize(28, 28)
         _logo_png = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "banner_lab.png")
@@ -85,10 +86,8 @@ class BuildMixin:
         proj_menu.addAction("Зберегти проєкт (Ctrl+S)", self.save_project)
         proj_menu.addAction("Зберегти як…", lambda: self.save_project(True))
         proj_menu.addSeparator()
-        proj_menu.addAction("Окреме вікно прев'ю плашки…", self.open_banner_placement_preview)
         self.act_compact = proj_menu.addAction("Компактний режим  (Ctrl+M)"); self.act_compact.setCheckable(True)
         self.act_fast = proj_menu.addAction("Швидке прев'ю (легкі проксі)"); self.act_fast.setCheckable(True)
-        self.act_smart = proj_menu.addAction("Smart Copy під час експорту"); self.act_smart.setCheckable(True)
         proj_menu.addSeparator()
         proj_menu.addAction("Перевірити оновлення…", self.open_updater)
         proj_menu.addAction("Зберегти звіт про помилку…", self.save_error_report)
@@ -215,8 +214,15 @@ class BuildMixin:
         for _b in (self.btn_safe_zone, self.btn_clear_v):
             _b.setObjectName("tool")
         self.btn_safe_zone.setText("Safe-zone"); self.btn_clear_v.setText("Прибрати")
+        # Повноекранне прев'ю — та сама сцена й ті самі шари плашок: перетягування, кути-ресайз, Safe-zone
+        self.btn_fullscreen = QPushButton("На весь екран (F)"); self.btn_fullscreen.setObjectName("tool")
+        self.btn_fullscreen.setCheckable(True)
+        self.btn_fullscreen.setToolTip("Прев'ю на весь екран: тягніть плашку, кути — розмір. Вихід — Esc або F")
+        self.btn_fullscreen.toggled.connect(self.set_preview_fullscreen)
+        QShortcut(QKeySequence(Qt.Key.Key_F), self, activated=self.btn_fullscreen.toggle)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=lambda: self.btn_fullscreen.setChecked(False))
         self.tools_col = QVBoxLayout(); self.tools_col.setSpacing(6)
-        for _b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
+        for _b in (self.btn_fullscreen, self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
             _b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed); self.tools_col.addWidget(_b)
         self.tools_col.addStretch(1)
 
@@ -311,15 +317,10 @@ class BuildMixin:
         self.k_fast = QCheckBox("Швидке прев'ю (легкі проксі)"); self.k_fast.setChecked(True)
         self.k_fast.toggled.connect(self.on_fast_toggled)
         rc_lay.addWidget(self.k_fast)
-        self.k_smart = QCheckBox("Smart Copy (копіювати чисті ділянки)"); self.k_smart.setChecked(bool(self._ui_state.get("smart_copy", True)))
-        self.k_smart.setToolTip("Ділянки без плашок копіюються без перекодування: швидше і без втрати якості.\n"
-                                "Вимкніть, якщо якийсь плеєр погано відтворює результат.")
-        self.k_smart.toggled.connect(lambda _: self._save_state())
-        rc_lay.addWidget(self.k_smart)
-        self.k_fast.hide(); self.k_smart.hide()
-        self.act_fast.setChecked(self.k_fast.isChecked()); self.act_smart.setChecked(self.k_smart.isChecked())
-        self.act_fast.toggled.connect(self.k_fast.setChecked); self.act_smart.toggled.connect(self.k_smart.setChecked)
-        self.k_fast.toggled.connect(self.act_fast.setChecked); self.k_smart.toggled.connect(self.act_smart.setChecked)
+        self.k_fast.hide()
+        self.act_fast.setChecked(self.k_fast.isChecked())
+        self.act_fast.toggled.connect(self.k_fast.setChecked)
+        self.k_fast.toggled.connect(self.act_fast.setChecked)
 
         body.addWidget(self.right_card)
         root_lay.addLayout(body, 1)
@@ -444,10 +445,6 @@ class BuildMixin:
         pip = QHBoxLayout(); self.b_pip = QToolButton(); self.b_pip.setText("✎ Піпетка"); self.b_pip.setCheckable(True)
         self.sw = QPushButton(); self.sw.setFixedSize(32, 22); self.sw.setEnabled(False); self.lbl_hex = QLabel("#00FF00")
         pip.addWidget(self.b_pip); pip.addWidget(self.sw); pip.addWidget(self.lbl_hex); pip.addStretch(); kv.addLayout(pip)
-        self.b_ai_bg = QPushButton("Авто-фон (ШІ)"); self.b_ai_bg.setIcon(ico_wand()); self.b_ai_bg.setObjectName("accent_soft")
-        self.b_ai_bg.setToolTip("Автоматично прибрати будь-який задній фон (синій, зелений, складний) за допомогою ШІ")
-        self.b_ai_bg.clicked.connect(self.toggle_ai_bg)
-        kv.addWidget(self.b_ai_bg)
         self.lbl_hint = QLabel("Тягніть банер у прев'ю (магніт до центру), коліщатко — розмір."); self.lbl_hint.setWordWrap(True); self.lbl_hint.setObjectName("dim")
         kv.addWidget(self.lbl_hint)
         self.sl_int, self.sb_int = self.slider_row(kv, "Інтенсивність"); self.sl_sh, self.sb_sh = self.slider_row(kv, "Тіні")

@@ -20,6 +20,6 @@ Desktop-програма (Windows) для вставлення відеобан�
 - `ui/` — PySide6: головне вікно, Timeline, прев'ю (QMediaPlayer + numpy chroma key), діалоги.
 - Експорт: Pause = розрізання відео + заморожений кадр + тиша в основній доріжці + звук банера; Overlay = накладання у вихідному часі.
 - Проєкти: `.bsproj` (JSON; профілі вбудовано, тож проєкт переноситься).
-- Тести: `python tests/test_export.py`, `python tests/test_all.py`, `python tests/test_pipeline.py` (обрізка, затемнення, Smart Copy, пачка, кадри прев'ю), `python tests/test_static.py`, `python tests/test_imports.py`, `python tests/test_ui_construct.py`, `python tests/test_updater_digest.py`.
+- Тести: `python tests/test_export.py`, `python tests/test_all.py`, `python tests/test_pipeline.py` (обрізка, затемнення, export_one, пачка, кадри прев'ю), `python tests/test_timing.py` (прев'ю = експорт за часом), `python tests/test_static.py`, `python tests/test_imports.py`, `python tests/test_ui_construct.py`, `python tests/test_updater_digest.py`.
 - Альтернативна збірка: `build_nuitka.bat` (швидший старт .exe).
 - Що нового: `CHANGELOG.md`.

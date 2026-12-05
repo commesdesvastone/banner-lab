@@ -20,7 +20,7 @@ sh("ffmpeg","-y","-f","lavfi","-i","color=c=0x00FF00:s=320x180:r=30:d=3","-f","l
 
 prof = BannerProfile(name="B1", path=ban, scale=0.4, cx=0.7, cy=0.3, intensity=34)
 proj = Project(video_path=main, placements=[
-    Placement(profile_id=prof.id, mode=PAUSE, start=4.0, duration=5.0),           # довше за банер (loop)
+    Placement(profile_id=prof.id, mode=PAUSE, start=4.0, duration=5.0),           # довше за банер: обріжеться до 3 с (без зациклення)
     Placement(profile_id=prof.id, mode=OVERLAY, start=1.0, duration=2.0, fade_in=0.3, fade_out=0.3),
     Placement(profile_id=prof.id, mode=OVERLAY, start=8.0, duration=1.5, rotation=15),
 ])
@@ -30,7 +30,8 @@ prog = []
 run_export(plan, prog.append)
 o = probe(out)
 print("expected total", plan.total_duration, "actual", o.duration, "size", o.width, o.height, "fps", round(o.fps,2), "audio", o.has_audio)
-assert abs(o.duration - 15.0) < 0.15, o.duration
+assert abs(o.duration - 13.0) < 0.15, o.duration     # 10 с + пауза 3 с (довжина кліпу плашки)
+assert "-stream_loop" not in plan.args
 assert (o.width, o.height) == (640, 360) and abs(o.fps - 30) < .01 and o.has_audio and prog[-1] == 1.0
 
 import numpy as np
@@ -52,8 +53,9 @@ def bg_diff(f, ref):
 ref_before_pause = frame(3.9)           # основне відео без банера (out 3.9 = src 3.9)
 f_pause = frame(4.5)                    # пауза: основне заморожене на src 4.0, банер зверху
 ref_frozen = frame(3.97)                # останній кадр перед паузою
-print("rect red @pause 4.5:", rect_is_red(f_pause), "@overlay 2.0:", rect_is_red(frame(2.0)), "@none 3.5:", rect_is_red(frame(3.5)), "@pause 8.5:", rect_is_red(frame(8.5)))
-assert rect_is_red(f_pause) and rect_is_red(frame(2.0)) and rect_is_red(frame(8.5)) and not rect_is_red(frame(3.5))
+print("rect red @pause 4.5:", rect_is_red(f_pause), "@overlay 2.0:", rect_is_red(frame(2.0)), "@none 3.5:", rect_is_red(frame(3.5)), "@pause 6.5:", rect_is_red(frame(6.5)), "@after pause 7.5:", rect_is_red(frame(7.5)))
+assert rect_is_red(f_pause) and rect_is_red(frame(2.0)) and rect_is_red(frame(6.5)) and not rect_is_red(frame(3.5))
+assert not rect_is_red(frame(7.5))          # плашка закінчилась разом із кліпом, а не почалась знову
 bd = bg_diff(f_pause, ref_frozen); print("bg diff (keyed area vs main video):", round(bd,2)); assert bd < 4
 # краї: жодного яскраво-зеленого ореолу навколо прямокутника
 ring = f_pause[ry0-6:ry1+6, rx0-6:rx1+6].astype(int)
@@ -61,8 +63,8 @@ greenish = ((ring[...,1] - np.maximum(ring[...,0], ring[...,2])) > 120).sum()
 print("strong green halo px around banner content:", int(greenish)); assert greenish < 40
 # основне відео заморожене у паузі: фон поза банером однаковий
 mask = np.ones((360,640), bool); mask[:200,300:] = False   # поза банером (верх-право)
-d = np.abs(frame(4.5).astype(int) - frame(8.5).astype(int))[mask].mean()
-print("freeze diff between 4.5s and 8.5s outside banner:", round(d,3)); assert d < 3
+d = np.abs(frame(4.5).astype(int) - frame(6.5).astype(int))[mask].mean()
+print("freeze diff between 4.5s and 6.5s outside banner:", round(d,3)); assert d < 3
 d2 = np.abs(frame(3.0).astype(int) - frame(10.0).astype(int))[mask].mean(); print("control (moving) diff:", round(d2,2)); assert d2 > d
 # звук: у паузі є тон 1000Гц (банер), не 440
 def dom_freq(t0, dur=1.0):

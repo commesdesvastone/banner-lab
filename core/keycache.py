@@ -209,30 +209,3 @@ def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: i
         return None
     frames = np.frombuffer(raw[: n * fb], np.uint8).reshape(n, ch, cw, 4)
     return KeyedClip(frames, fps, fw, fh, ox, oy)
-
-
-def grab_keyed_frame(path: str, t: float, width: int, key: tuple | None = None) -> np.ndarray | None:
-    """Один кадр у момент `t` шириною `width`, RGBA (HxWx4, uint8).
-    key=(color, intensity, shadows) — прибрати фон тим самим фільтром FFmpeg, що й експорт;
-    None — кадр як є (для ШІ-вирізки з прозорістю чи вимкненого ключа). Повертає None при помилці."""
-    try:
-        info = probe(path)
-    except Exception:
-        return None
-    fw = max(2, int(width) // 2 * 2)
-    fh = max(2, int(round(fw * info.height / max(1, info.width) / 2.0)) * 2)
-    chain = [f"scale={fw}:{fh}:flags=bicubic"]
-    if key:
-        chain += ["format=yuv444p", ffmpeg_key_chain(*key)]
-    chain.append("format=rgba")
-    args = [find_tool("ffmpeg"), "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", path, "-an",
-            "-frames:v", "1", "-vf", ",".join(chain), "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
-    try:
-        raw = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, **_NOWIN).stdout
-    except Exception:
-        return None
-    fb = fw * fh * 4
-    if len(raw) < fb:
-        return None
-    return np.frombuffer(raw[:fb], np.uint8).reshape(fh, fw, 4).copy()

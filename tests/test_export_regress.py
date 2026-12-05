@@ -58,7 +58,7 @@ def _sh(*a: str) -> None:
 def make_sources(d: Path) -> tuple[str, str]:
     main = d / "main.mp4"
     ban = d / "ban.mp4"
-    # 22 с: Smart Copy застосовний (> 20 с, H.264, GOP 1 с); біп щосекунди — для перевірки синхрону
+    # 22 с, H.264, GOP 1 с; біп щосекунди — для перевірки синхрону
     _sh("-f", "lavfi", "-i", "testsrc2=size=540x960:rate=30:duration=22",
         "-f", "lavfi", "-i", "sine=f=660:beep_factor=6:duration=22:sample_rate=48000",
         "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p",
@@ -86,10 +86,10 @@ def make_project(main: str, ban: str) -> tuple[Project, dict]:
 # Моменти ВИХІДНОГО відео (пауза 2.5 с зсуває все після 4 с)
 SAMPLE_T = [1.0, 4.1, 5.2, 6.4, 8.0, 14.6, 15.5, 16.8, 23.5]
 SCENARIOS = {
-    "full_x264": dict(smart=False, encoder="libx264"),
-    "smart_copy": dict(smart=True),
-    "draft_720": dict(smart=False, encoder="libx264", draft=True),
-    "loudness": dict(smart=False, encoder="libx264", loudness=True),
+    # «smart_copy» прибрано разом із Smart Copy; його запис у старих еталонах просто не використовується
+    "full_x264": dict(encoder="libx264"),
+    "draft_720": dict(encoder="libx264", draft=True),
+    "loudness": dict(encoder="libx264", loudness=True),
 }
 
 

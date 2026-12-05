@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ORDER = ["test_static", "test_imports", "test_architecture", "test_ui_construct", "test_editor_wiring",
-         "test_applog", "test_keycache_disk", "test_export", "test_all", "test_updater_digest",
+         "test_applog", "test_keycache_disk", "test_export", "test_timing", "test_all", "test_updater_digest",
          "test_pipeline", "test_export_regress"]
 SLOW = {"test_pipeline", "test_export_regress"}
 

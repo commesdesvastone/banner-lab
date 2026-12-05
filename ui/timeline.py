@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt, Signal, QRectF, QRect, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QPolygonF, QPixmap, QPainterPath
 from PySide6.QtWidgets import QWidget, QMenu
 from core.models import PAUSE
+from core.timing import tail_guard_start
 
 LEFT, EDGE = 84, 7          # LEFT: колонка з назвами доріжок (Відео / Pause / Overlay)
 C_PAUSE = (QColor("#ff4777"), QColor("#d91b4c"))
@@ -306,6 +307,9 @@ class TimelineWidget(QWidget):
                         raw_s = s1; self._snap_t = sn1
                     elif sn2 is not None:
                         raw_s = max(0.0, s2 - d["dur"]); self._snap_t = sn2
+                guard = tail_guard_start(self.ctx.info.duration) if self.ctx.info else 0.0
+                if guard > 0.0:                 # останні TAIL_GUARD_S с відео — без плашок
+                    raw_s = min(raw_s, guard - 0.01)
                 p.start = round(raw_s, 2)
             elif d["zone"] == "r":
                 raw_e = max(d["start"] + 0.1, d["start"] + d["dur"] + dt)

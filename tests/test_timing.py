@@ -1,0 +1,147 @@
+"""Спільна математика часу (core/timing.py): прев'ю = експорт, захисний хвіст 12 с, плашка без зациклення.
+Запуск: python tests/test_timing.py"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("APPDATA", tempfile.mkdtemp(prefix="bl_timing_app_"))
+
+from core.models import BannerProfile, Placement, Project, PatternTemplate, PAUSE, OVERLAY
+from core.probe import probe, find_tool
+from core.exporter import build_plan
+from core.pattern import auto_fill_profile, generate
+from core.timing import (TAIL_GUARD_S, banner_envelope, banner_opacity, clip_play_length, fit_before_tail,
+                         output_time, tail_guard_start, visible_window)
+
+FF = find_tool("ffmpeg")
+TMP = tempfile.mkdtemp(prefix="bl_timing_")
+
+
+def _sh(*a):
+    subprocess.run([FF, "-v", "error", "-y", *a], check=True)
+
+
+MAIN = os.path.join(TMP, "main.mp4")
+BAN = os.path.join(TMP, "ban.mp4")            # плашка рівно 3 с
+_sh("-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30:duration=30", "-c:v", "libx264", "-preset", "ultrafast",
+    "-pix_fmt", "yuv420p", MAIN)
+_sh("-f", "lavfi", "-i", "color=c=0x00FF00:s=180x320:r=30:d=3", "-vf", "drawbox=x=40:y=100:w=100:h=60:color=red:t=fill",
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", BAN)
+INFO = probe(MAIN)
+
+
+def _num(x):
+    return float(x)
+
+
+def export_windows(plan, k):
+    """З filter_complex експорту: (fade_in, fade_out_start, fade_out, enable_from, enable_to) для плашки k."""
+    line = next(l for l in plan.fc_lines if l.endswith(f"[b{k}]"))
+    fi = re.search(r"fade=t=in:st=0:d=([\d.]+)", line)
+    fo = re.search(r"fade=t=out:st=([\d.]+):d=([\d.]+)", line)
+    ov = next(l for l in plan.fc_lines if f"[b{k}]overlay=" in l)
+    en = re.search(r"enable='between\(t,([\d.]+),([\d.]+)\)'", ov)
+    assert en, ov
+    return (_num(fi.group(1)) if fi else 0.0, _num(fo.group(1)) if fo else None, _num(fo.group(2)) if fo else 0.0,
+            _num(en.group(1)), _num(en.group(2)))
+
+
+def test_preview_matches_export():
+    """Прев'ю (banner_envelope + output_time) і експорт дають ті самі вікна видимості й фейдів."""
+    cases = [
+        dict(fade_in=0.3, fade_out=2.5),                        # фейд довший за D/2 — колишня причина розбіжності
+        dict(fade_in=0.0, fade_out=0.0, anim_type="fade", anim_dur=0.6),
+        dict(fade_in=0.1, fade_out=0.4, anim_type="slide_up", anim_dur=0.5),
+        dict(fade_in=1.9, fade_out=1.9, anim_type="pop", anim_dur=0.3),
+    ]
+    for c in cases:
+        prof = BannerProfile(name="T", path=BAN, scale=0.5)
+        pause = Placement(profile_id=prof.id, mode=PAUSE, start=2.0, duration=1.5, **c)
+        over = Placement(profile_id=prof.id, mode=OVERLAY, start=6.0, duration=2.0, **c)
+        plan = build_plan(Project(video_path=MAIN, placements=[pause, over]), {prof.id: prof}, INFO,
+                          os.path.join(TMP, "x.mp4"), encoder="libx264")
+        os.remove(plan.script_path)
+        spans = [(pause.start, pause.duration)]
+        # у плані експорту: спершу всі Pause, потім Overlay
+        for k, (pl, out_start) in enumerate([(pause, pause.start), (over, output_time(over.start, spans))]):
+            env = banner_envelope(pl.duration, pl.resolved(prof))
+            a, b = visible_window(out_start, pl.duration)
+            fi, fo_st, fo, en_a, en_b = export_windows(plan, k)
+            assert abs(en_a - a) < 1e-4 and abs(en_b - b) < 1e-4, (c, k, (en_a, en_b), (a, b))
+            assert abs(fi - env.fade_in) < 1e-4, (c, k, fi, env.fade_in)
+            assert abs(fo - env.fade_out) < 1e-4, (c, k, fo, env.fade_out)
+            if fo_st is not None:
+                assert abs(fo_st - env.fade_out_start) < 1e-4, (c, k, fo_st, env.fade_out_start)
+            # прев'ю: плашка повністю видима між фейдами і зникає рівно в кінці вікна
+            mid = env.fade_in + (env.fade_out_start - env.fade_in) / 2
+            if env.fade_out_start - env.fade_in > 0.02:
+                assert banner_opacity(env, mid) == 1.0, (c, mid)
+            assert banner_opacity(env, pl.duration + 0.01) == 0.0
+    # Overlay після паузи зсувається на її тривалість (як у готовому відео)
+    assert output_time(6.0, [(2.0, 1.5)]) == 7.5 and output_time(1.0, [(2.0, 1.5)]) == 1.0
+    assert output_time(2.0, [(2.0, 1.5)]) == 3.5      # Overlay, що стартує разом із паузою, — після неї
+    # фейд не довший за половину появи: раніше прев'ю брало 2.5 с і гасило плашку на 1 с раніше
+    env = banner_envelope(2.0, dict(fade_out=2.5))
+    assert env.fade_out == 1.0 and banner_opacity(env, 0.9) == 1.0
+    print("[OK] preview and export: identical visible windows and fade windows")
+
+
+def test_tail_guard():
+    assert TAIL_GUARD_S == 12.0
+    assert tail_guard_start(60.0) == 48.0 and tail_guard_start(8.0) == 0.0
+    assert fit_before_tail(47.0, 5.0, PAUSE, 60.0) == 5.0           # Pause до зони — можна
+    assert fit_before_tail(46.0, 5.0, OVERLAY, 60.0) == 2.0         # Overlay обрізається до зони
+    assert fit_before_tail(48.0, 5.0, PAUSE, 60.0) is None          # у зоні — відмова
+    assert fit_before_tail(47.9, 5.0, OVERLAY, 60.0) is None        # залишок < 0.25 с — відмова
+    for mode in (PAUSE, OVERLAY):
+        prof = BannerProfile(name="G", path=BAN, default_duration=4.0, auto_start=2.0, auto_gap_min=3.0,
+                             auto_gap_max=3.0)
+        pls = auto_fill_profile(prof, 60.0, mode)
+        assert pls, mode
+        assert all(p.start < 48.0 for p in pls), [p.start for p in pls]
+        if mode == OVERLAY:
+            assert all(p.start + p.duration <= 48.0 + 1e-6 for p in pls), [(p.start, p.duration) for p in pls]
+        assert auto_fill_profile(prof, 11.0, mode) == []           # коротке відео цілком у захисній зоні
+        t = PatternTemplate(mode=mode, start=1.0, interval=5.0, duration=3.0, profile_ids=[prof.id])
+        assert all(p.start < 48.0 for p in generate(t, 60.0))
+    print("[OK] tail guard: nothing placed in the last 12 s")
+
+
+def test_no_banner_loop():
+    raw = probe(BAN).duration
+    assert abs(clip_play_length(raw) - 3.0) < 0.05
+    assert abs(clip_play_length(raw, 0.5, 0.5, 2.0) - 1.0) < 0.05      # обрізка й швидкість
+    assert clip_play_length(0.0) is None and clip_play_length(None) is None   # зображення — без обмеження
+    prof = BannerProfile(name="L", path=BAN, default_duration=8.0, auto_start=1.0, auto_gap_min=5.0, auto_gap_max=5.0)
+    pls = auto_fill_profile(prof, 60.0, PAUSE, max_duration=clip_play_length(raw))
+    assert pls and all(p.duration <= 3.0 + 0.05 for p in pls), [p.duration for p in pls]
+    # старий проєкт: поява 8 с при кліпі 3 с — експорт не зациклює і обрізає до довжини кліпу
+    old = Placement(profile_id=prof.id, mode=PAUSE, start=4.0, duration=8.0)
+    plan = build_plan(Project(video_path=MAIN, placements=[old]), {prof.id: prof}, INFO,
+                      os.path.join(TMP, "y.mp4"), encoder="libx264")
+    os.remove(plan.script_path)
+    assert "-stream_loop" not in plan.args, plan.args
+    i = plan.args.index(BAN)
+    t_arg = float(plan.args[plan.args.index("-t", i - 4) + 1])
+    assert t_arg <= raw + 0.01, t_arg
+    assert abs(plan.total_duration - (INFO.duration + clip_play_length(raw))) < 0.05, plan.total_duration
+    assert old.duration == 8.0                     # сам проєкт експорт не змінює
+    print("[OK] banner never loops: duration clamped to the clip length")
+
+
+def test_old_profile_fields_ignored():
+    d = BannerProfile(name="Old").to_dict()
+    d.update(ai_bg_remove=True, ai_cutout_path="C:/x.mov")       # поля прибраного «Фон (ШІ)»
+    p = BannerProfile.from_dict(d)
+    assert p.name == "Old" and not hasattr(p, "ai_bg_remove")
+    print("[OK] old library.json with AI-background fields still loads")
+
+
+if __name__ == "__main__":
+    test_preview_matches_export()
+    test_tail_guard()
+    test_no_banner_loop()
+    test_old_profile_fields_ignored()
+    print("\nALL TIMING TESTS PASSED")

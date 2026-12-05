@@ -133,9 +133,9 @@ class InspectorMixin:
             self.b_edit_ban.setEnabled(bool(prof))
             if pl:
                 self.c_mode.setCurrentIndex(0 if pl.mode == PAUSE else 1); self.c_prof.setCurrentIndex(max(0, self.c_prof.findData(pl.profile_id)))
-                max_d = self._banner_max_dur(prof)
-                self.s_dur.setMaximum(max_d)
-                if pl.duration > max_d:
+                max_d = self._banner_max_dur(prof)       # довжина кліпу плашки: без зациклення
+                self.s_dur.setMaximum(max_d if max_d is not None else 36000.0)
+                if max_d is not None and pl.duration > max_d:
                     pl.duration = max_d
                 self.s_start.setValue(pl.start); self.s_dur.setValue(pl.duration); self.k_audio.setChecked(pl.plays_audio)
             elif prof:
@@ -164,8 +164,6 @@ class InspectorMixin:
                 self.sw.setStyleSheet(f"background:{prof.key_color}; border:1px solid #3e364d; border-radius:4px;"); self.lbl_hex.setText(prof.key_color)
                 for sl, sb, val in ((self.sl_int, self.sb_int, prof.intensity), (self.sl_sh, self.sb_sh, prof.shadows)):
                     sl.setValue(val); sb.setValue(val); sl.setEnabled(prof.key_enabled); sb.setEnabled(prof.key_enabled)
-                ai_on = bool(getattr(prof, "ai_bg_remove", False))
-                self.b_ai_bg.setText("ШІ-фон: увімкнено (вимкнути)" if ai_on else "Авто-фон (ШІ)")
-                self.b_pip.setEnabled(prof.key_enabled and not ai_on)
+                self.b_pip.setEnabled(prof.key_enabled)
         finally: self._updating = False
 

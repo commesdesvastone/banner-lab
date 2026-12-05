@@ -4,6 +4,8 @@ Pause Banner: основне відео розрізається на сегме
 «заморожується» (tpad clone) на тривалість банера, основний звук доповнюється тишею (apad),
 звук банера міксується у вікно паузи. Вихідне відео довшає на суму пауз.
 Overlay Banner: банер накладається на часовому вікні (в ВИХІДНОМУ часі, зі зсувом на попередні паузи).
+Фейди, анімація й затемнення рахуються в `core/timing.py` — тією ж функцією, що й у прев'ю.
+Плашка ніколи не зациклюється: поява не довша за сам кліп (з обрізкою і швидкістю).
 """
 from __future__ import annotations
 import functools
@@ -15,11 +17,12 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from .models import Project, Placement, BannerProfile, PAUSE
 from .chroma import ffmpeg_key_chain
 from .probe import MediaInfo, probe, find_tool, run_cmd, _NOWIN
 from .applog import get_logger
+from .timing import banner_envelope, clip_play_length
 
 _log = get_logger(__name__)
 
@@ -32,12 +35,19 @@ class ExportPlan:
     total_duration: float
     script_path: str
     encoder_label: str = "CPU · libx264"
-    inputs: list | None = None   # вхідні аргументи плашок (для окремого аудіопроходу)
-    fc_lines: list | None = None # рядки filter_complex
-    audio_label: str = ""        # мітка вихідного аудіо або "" (копія оригінального звуку)
+    fc_lines: list | None = None # рядки filter_complex (для тестів і діагностики)
 
 
 def _f(x: float) -> str: return f"{x:.6f}"
+
+
+def _banner_len(prof: BannerProfile) -> float | None:
+    """Скільки секунд плашка грає без зациклення (None — невідомо / зображення)."""
+    try:
+        raw = probe(prof.path).duration
+    except Exception:
+        return None
+    return clip_play_length(raw, prof.trim_start, prof.trim_end, prof.speed)
 
 
 @functools.lru_cache(maxsize=1)
@@ -49,7 +59,19 @@ def _supports_new_fc_flag() -> bool:
             return True
         r = run_cmd([find_tool("ffmpeg"), "-version"])
         m = re.search(r"ffmpeg version\s+(?:n)?(\d+)\.", r.stdout or "")
-        return bool(m and int(m.group(1)) >= 7)
+        if m:
+            return int(m.group(1)) >= 7
+        # нічні збірки («ffmpeg version N-127650-g…») не мають номера версії — перевіряємо прапорець напряму
+        fd, sc = tempfile.mkstemp(suffix=".txt", prefix="bs_fc_probe_"); os.close(fd)
+        try:
+            with open(sc, "w", encoding="utf-8") as fh:
+                fh.write("[0:v]null[v]")
+            t = run_cmd([find_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:d=0.04",
+                         "-/filter_complex", sc, "-map", "[v]", "-f", "null", "-"])
+            return t.returncode == 0
+        finally:
+            try: os.remove(sc)
+            except OSError: pass
     except Exception:
         return False
 
@@ -164,7 +186,9 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
             raise ValueError("Вихідний файл не може перезаписувати файл банера.")
         if p.start >= src.duration - frame:
             continue
-        pls.append(p)
+        max_len = _banner_len(prof)
+        # старі проєкти: поява довша за кліп — обрізаємо копію до довжини кліпу (без зациклення)
+        pls.append(replace(p, duration=max_len) if max_len is not None and p.duration > max_len else p)
     pls.sort(key=lambda p: p.start)
     pauses = [p for p in pls if p.mode == PAUSE]
     overlays = [p for p in pls if p.mode != PAUSE]
@@ -248,10 +272,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
     for k, (p, prof, S) in enumerate(jobs):
         r = p.resolved(prof)
         bw = max(2, int(round(W * r["scale"] / 2.0)) * 2)
-        ai_on = bool(getattr(prof, "ai_bg_remove", False) and getattr(prof, "ai_cutout_path", "") and os.path.exists(prof.ai_cutout_path))
-        b_src = prof.ai_cutout_path if ai_on else prof.path
-        use_key = False if ai_on else prof.key_enabled
-        gkey = (b_src, bw, use_key, prof.key_color, prof.intensity, prof.shadows, round(r["rotation"], 2), round(r["trim_start"], 2), round(r["trim_end"], 2), round(r["speed"], 2))
+        gkey = (prof.path, bw, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows, round(r["rotation"], 2), round(r["trim_start"], 2), round(r["trim_end"], 2), round(r["speed"], 2))
         groups[gkey].append((k, p, prof, S))
 
     job_v_info: dict[int, tuple[str, Placement, BannerProfile, float]] = {}
@@ -270,12 +291,9 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         clip_d = None
         if b_info and b_info.duration > ts + te + 0.1:
             clip_d = max(0.1, b_info.duration - ts - te)
+        # плашка ніколи не зациклюється: читаємо лише потрібний шматок файлу (без -stream_loop)
         in_args = ["-ss", _f(ts)] if ts > 0.01 else []
-        if clip_d is not None and need_src <= clip_d + 0.01:
-            # плашка не зациклюється: читаємо лише потрібний шматок, без -stream_loop
-            in_args += ["-t", _f(min(need_src, clip_d))]
-        else:
-            in_args = ["-stream_loop", "-1", *in_args, "-t", _f(need_src)]
+        in_args += ["-t", _f(min(need_src, clip_d) if clip_d is not None else need_src)]
         inputs += [*in_args, "-i", path]
 
         # Обрізаємо прозорі поля (лише без повороту): менше пікселів змішувати — той самий результат
@@ -356,7 +374,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         if dim_pct <= 0:
             continue
         dim_a = max(0.0, min(0.85, dim_pct / 100.0))
-        df = min(float(r.get("bg_dim_fade", 0.25) or 0.0), D / 2.2)
+        df = banner_envelope(D, r).dim_fade
         if df > 0.01:
             dim_terms.append(f"{dim_a:.4f}*clip(min((t-{_f(S)})/{_f(df)},({_f(S + D)}-t)/{_f(df)}),0,1)")
         else:
@@ -376,15 +394,10 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         D = p.duration
         r = p.resolved(prof)
 
-        # Анімація появи плашки
-        anim = r.get("anim_type", "none") or "none"
-        ad = min(float(r.get("anim_dur", 0.25) or 0.25), D / 2.2)
+        # Фейди й анімація — спільна з прев'ю функція (core/timing.py)
+        env = banner_envelope(D, r)
+        anim, ad, fi, fo = env.anim, env.anim_dur, env.fade_in, env.fade_out
         b_chain = [f"trim=0:{_f(D)}", "setpts=PTS-STARTPTS"]
-        fi, fo = min(r["fade_in"], D / 2), min(r["fade_out"], D / 2)
-        if anim == "fade" and ad > 0.01:
-            fi = max(fi, ad); fo = max(fo, ad)
-        elif anim in ("slide_up", "slide_down", "pop") and ad > 0.01:
-            fi = max(fi, min(ad, 0.2))
         if fi > 0: b_chain.append(f"fade=t=in:st=0:d={_f(fi)}:alpha=1")
         if fo > 0: b_chain.append(f"fade=t=out:st={_f(D - fo)}:d={_f(fo)}:alpha=1")
         b_chain.append(f"setpts=PTS+{_f(S)}/TB")
@@ -472,20 +485,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
             "-map", "[vout]", *a_map, *meta_flags, *venc,
             "-r", _f(fps), "-pix_fmt", "yuv420p",
             "-t", _f(total), *([] if video_only else ["-movflags", "+faststart+use_metadata_tags"]), out_path]
-    return ExportPlan(args, total, script, enc_label, inputs=list(inputs), fc_lines=list(fc),
-                      audio_label="" if copy_audio else a_label)
-
-
-_AUDIO_LABEL = re.compile(r"^(as\d+|a\d+|am|amd|aln|ba\d+|bag\d+_\d+|aout)$")
-
-
-def _is_audio_line(line: str) -> bool:
-    """Рядок filter_complex, усі вихідні мітки якого — аудіо."""
-    m = re.search(r"((?:\[[^\]]+\])+)\s*$", line)
-    if not m:
-        return False
-    labels = re.findall(r"\[([^\]]+)\]", m.group(1))
-    return bool(labels) and all(_AUDIO_LABEL.match(x) for x in labels)
+    return ExportPlan(args, total, script, enc_label, fc_lines=list(fc))
 
 
 def run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Event | None = None) -> None:
@@ -521,209 +521,7 @@ def _run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Even
         except OSError: pass
 
 
-def _probe_h264_keyframes(path: str) -> tuple[bool, list[float], int]:
-    """Повертає (is_h264, sorted_keyframes, audio_sample_rate) — ОДНИМ запуском ffprobe."""
-    import json
-    try:
-        r = _timed_cmd([find_tool("ffprobe"), "-v", "error", "-show_entries",
-                        "stream=codec_type,codec_name,sample_rate:packet=pts_time,flags",
-                        "-select_streams", "v:0", "-of", "json", path])
-        d = json.loads(r.stdout or "{}")
-        vs = [s_ for s_ in d.get("streams", []) if s_.get("codec_type") == "video"]
-        if not vs or "h264" not in str(vs[0].get("codec_name", "")).lower():
-            return False, [], SR
-        kfs = sorted({float(p_["pts_time"]) for p_ in d.get("packets", [])
-                      if "K" in str(p_.get("flags", "")) and p_.get("pts_time") not in (None, "N/A")})
-        asr = SR
-        try:
-            ra = probe(path)   # кешований
-            if ra.has_audio:
-                r2 = _timed_cmd([find_tool("ffprobe"), "-v", "error", "-select_streams", "a:0",
-                                 "-show_entries", "stream=sample_rate", "-of", "csv=p=0", path])
-                asr = int((r2.stdout or "").strip().splitlines()[0]) if (r2.stdout or "").strip() else SR
-        except Exception:
-            pass
-        return True, kfs, asr
-    except Exception:
-        return False, [], SR
-
-
-class SmartNotApplicable(Exception):
-    """Smart Copy тут не дасть виграшу — використовуйте звичайний експорт."""
-
-
-def smart_export(project: Project, profiles: dict, src: MediaInfo, out_path: str,
-                 on_progress=None, cancel_event: threading.Event | None = None, loudness: bool = False) -> str:
-    """Розумний турбо-експорт: копіює чисті ділянки без перекодування (-c copy) і рендерить лише зони з плашками.
-    Повертає назву використаного кодера.
-    """
-    import copy
-    import shutil
-    frame = 1.0 / (src.fps or 30.0)
-    pls = [p for p in project.placements
-           if profiles.get(p.profile_id) and os.path.exists(profiles[p.profile_id].path)
-           and p.duration > 0 and p.start < src.duration - frame]
-
-    # На коротких відео (< 45с) або при щільному заповненні (> 3 плашок) прямий 1-прохідний експорт швидший без зайвого аналізу
-    if src.duration < 20.0 or len(pls) > 6 or not pls:
-        raise SmartNotApplicable()
-
-    is_h264, kfs, _asr = _probe_h264_keyframes(project.video_path)
-    if not is_h264 or len(kfs) < 3:
-        raise SmartNotApplicable()
-
-    # Межі брудних інтервалів у часі вихідного відео
-    raw_dirty = []
-    for p in pls:
-        a = max(0.0, p.start - 0.05)
-        b = min(src.duration, p.start + (0.05 if p.mode == PAUSE else p.duration + 0.05))
-        raw_dirty.append((a, b))
-
-    # Розширюємо до найближчих ключових кадрів
-    bounds = sorted(set(kfs + [0.0, src.duration]))
-    dirty = []
-    for a, b in raw_dirty:
-        kf_a = max([k for k in bounds if k <= a + 1e-4] or [0.0])
-        kf_b = min([k for k in bounds if k >= b - 1e-4] or [src.duration])
-        if kf_b > kf_a:
-            dirty.append((kf_a, kf_b))
-
-    dirty.sort()
-    merged: list = []
-    for a, b in dirty:
-        if merged and a <= merged[-1][1] + 0.05:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
-        else:
-            merged.append((a, b))
-
-    dirty_dur = sum(b - a for a, b in merged)
-    # Smart Copy має сенс, коли є що копіювати: кожен шматок коштує кілька запусків ffmpeg
-    if dirty_dur >= src.duration * 0.72 or (src.duration - dirty_dur) < 30.0:
-        raise SmartNotApplicable()
-
-    # Будуємо послідовність чистих і брудних сегментів
-    segments = []  # (a, b, is_dirty)
-    cur = 0.0
-    for a, b in merged:
-        if a > cur + 0.05:
-            segments.append((cur, a, False))
-        segments.append((a, b, True))
-        cur = b
-    if cur < src.duration - 0.05:
-        segments.append((cur, src.duration, False))
-
-    _, enc_label, _ = detect_best_encoder()
-    ff = find_tool("ffmpeg")
-    tmp_dir = tempfile.mkdtemp(prefix="bs_smart_")
-    seg_files = []
-    try:
-        n = len(segments)
-        # 1. Ріжемо ВІДЕО по ключових кадрах одним проходом (сегмент-муксер): без дублювання кадрів на стиках.
-        cut_times = [a for a, _, _ in segments[1:]]
-        pattern = os.path.join(tmp_dir, "part_%03d.ts")
-        r = _timed_cmd([ff, "-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", project.video_path,
-                     "-map", "0:v:0", "-c", "copy", "-f", "segment", "-segment_format", "mpegts",
-                     "-segment_times", ",".join(_f(max(0.0, t - 0.002)) for t in cut_times),
-                     "-reset_timestamps", "1", pattern])
-        parts = sorted(f for f in os.listdir(tmp_dir) if f.startswith("part_"))
-        if r.returncode != 0 or len(parts) != n:
-            raise SmartNotApplicable()
-        for idx, (a, b, is_dirty) in enumerate(segments):
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Експорт скасовано")
-            part = os.path.join(tmp_dir, parts[idx])
-            if not is_dirty:
-                seg_files.append(part)
-                if on_progress:
-                    on_progress((idx + 1) / (n + 0.5))
-                continue
-            # тривалість шматка відома з меж ключових кадрів — без зайвого запуску ffprobe
-            sub_info = MediaInfo(duration=max(frame, b - a), width=src.width, height=src.height,
-                                 fps=src.fps, has_audio=False, has_video=True)
-            sub_pls = []
-            for p in pls:
-                if p.mode == PAUSE:
-                    if a - 0.05 <= p.start <= b + 0.05:
-                        cp = copy.deepcopy(p); cp.start = max(0.0, min(sub_info.duration - 0.04, p.start - a))
-                        sub_pls.append(cp)
-                else:
-                    if p.start + p.duration > a + 0.02 and p.start < b - 0.02:
-                        cp = copy.deepcopy(p)
-                        s0 = max(0.0, p.start - a)
-                        e0 = min(sub_info.duration, p.start + p.duration - a)
-                        cp.start = s0; cp.duration = max(0.05, e0 - s0)
-                        sub_pls.append(cp)
-            seg_ts = os.path.join(tmp_dir, f"seg_{idx:03d}.ts")
-            # одразу в MPEG-TS і лише відео (звук — окремим проходом): на один запуск ffmpeg менше
-            plan = build_plan(Project(video_path=part, placements=sub_pls), profiles, sub_info, seg_ts,
-                              encoder="auto", video_only=True)
-            run_export(plan, lambda v, i=idx: on_progress((i + v) / (n + 0.5)) if on_progress else None, cancel_event)
-            seg_files.append(seg_ts)
-
-        lst = os.path.join(tmp_dir, "concat.txt")
-        with open(lst, "w", encoding="utf-8") as fh:
-            for sf in seg_files:
-                safe_p = sf.replace("\\", "/").replace("'", "\\'")
-                fh.write(f"file '{safe_p}'\n")
-
-        meta_flags = ["-map_metadata", "1", "-map_metadata:s:v", "1:s:v:0"]
-        if src.has_audio:
-            meta_flags += ["-map_metadata:s:a", "1:s:a:0"]
-        # Звук НЕ склеюємо зі шматків (кожен AAC-шматок додає ~21 мс затримки -> розсинхрон до 0,2 с).
-        # Натомість рахуємо всю звукову доріжку одним проходом — це дешево і точно.
-        full = build_plan(project, profiles, src, os.path.join(tmp_dir, "unused.mp4"), encoder="libx264",
-                          loudness=loudness)
-        try: os.remove(full.script_path)
-        except OSError: pass
-        audio_args = []
-        if src.has_audio or full.audio_label:
-            if full.audio_label:
-                a_fc = [l for l in (full.fc_lines or []) if _is_audio_line(l)]
-                a_script = os.path.join(tmp_dir, "audio_fc.txt")
-                with open(a_script, "w", encoding="utf-8") as fh:
-                    fh.write(";\n".join(a_fc))
-                a_out = os.path.join(tmp_dir, "audio.m4a")
-                fcflag = ["-/filter_complex", a_script] if _supports_new_fc_flag() else ["-filter_complex_script", a_script]
-                ra = _timed_cmd([ff, "-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", project.video_path,
-                              *(full.inputs or []), *fcflag, "-map", f"[{full.audio_label}]", "-vn",
-                              "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-t", _f(full.total_duration), a_out])
-                if ra.returncode != 0:
-                    raise RuntimeError(ra.stderr or "Помилка аудіо")
-                audio_args = ["-i", a_out]
-                a_map = ["-map", "2:a"]
-            else:
-                a_map = ["-map", "1:a"]        # оригінальний звук 1:1
-        else:
-            a_map = []
-        rcat = _timed_cmd([ff, "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
-                        "-f", "concat", "-safe", "0", "-i", lst, "-i", project.video_path, *audio_args,
-                        "-map", "0:v", *a_map,
-                        "-c", "copy", *meta_flags, "-movflags", "+faststart+use_metadata_tags", out_path])
-        if rcat.returncode != 0:
-            raise RuntimeError(rcat.stderr or "Помилка зшивання сегментів")
-        if on_progress:
-            on_progress(1.0)
-        return f"{enc_label} · Smart Copy"
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _validate_output(path: str, expected: float) -> bool:
-    try:
-        info = probe(path)
-        return info.has_video and abs(info.duration - expected) <= max(0.35, expected * 0.01)
-    except Exception:
-        return False
-
-
 _TIMING: list | None = None
-
-
-def _timed_cmd(args):
-    t0 = time.perf_counter(); r = run_cmd(args)
-    if _TIMING is not None:
-        _TIMING.append((time.perf_counter() - t0, " ".join(map(str, args))[:220]))
-    return r
 
 
 def _write_timing_log(label: str, total: float):
@@ -741,33 +539,13 @@ def _write_timing_log(label: str, total: float):
 
 def _export_one_impl(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                on_progress=None, cancel_event: threading.Event | None = None,
-               smart: bool = True, encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
-    """Єдина точка експорту одного відео.
-
-    1) Smart Copy (чисті ділянки копіюються без перекодування) — якщо застосовний;
-       результат перевіряється (тривалість), інакше — звичайний експорт.
-    2) Звичайний експорт з апаратним декодуванням (-hwaccel auto); при помилці — повтор без нього.
+               encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
+    """Єдина точка експорту одного відео: апаратне декодування (-hwaccel auto); при помилці — повтор без нього.
     Повертає підпис використаного кодера.
     """
-    pauses = sum(p.duration for p in project.placements if p.mode == PAUSE
-                 and profiles.get(p.profile_id) and p.start < src.duration)
-    expected = src.duration + pauses
-
     def cancelled():
         return cancel_event is not None and cancel_event.is_set()
 
-    if smart and not draft:
-        try:
-            label = smart_export(project, profiles, src, out_path, on_progress, cancel_event, loudness=loudness)
-            if not _validate_output(out_path, expected):
-                raise RuntimeError("smart copy validation failed")
-            return label
-        except SmartNotApplicable:
-            pass
-        except Exception:
-            if cancelled():
-                raise RuntimeError("Експорт скасовано") from None
-            _log.warning("Smart Copy не вдався, переходимо до звичайного експорту", exc_info=True)
     last_err: Exception | None = None
     for hw in (True, False):
         try:
@@ -785,13 +563,13 @@ def _export_one_impl(project: Project, profiles: dict, src: MediaInfo, out_path:
 
 def export_one(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                on_progress=None, cancel_event: threading.Event | None = None,
-               smart: bool = True, encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
+               encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
     global _TIMING
     _TIMING = []
     t0 = time.perf_counter()
     label = "?"
     try:
-        label = _export_one_impl(project, profiles, src, out_path, on_progress, cancel_event, smart, encoder, draft, loudness)
+        label = _export_one_impl(project, profiles, src, out_path, on_progress, cancel_event, encoder, draft, loudness)
         return label
     finally:
         _write_timing_log(label, time.perf_counter() - t0)

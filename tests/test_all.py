@@ -230,7 +230,8 @@ def test_smart_pause_anim_and_dim():
     prof = BannerProfile(name="AnimDim", path=ban_v, scale=0.3, cx=0.5, cy=0.5,
                          default_duration=1.5, auto_start=1.6, auto_gap_min=10.0, auto_gap_max=10.0,
                          anim_type="slide_up", anim_dur=0.25, bg_dim=50, bg_dim_fade=0.25, bg_zoom=True, bg_zoom_pct=6.0)
-    pls = auto_fill_profile(prof, 4.0, OVERLAY, silence_points=pts, snap_radius=1.0)
+    # тривалість 20 с лише для розстановки: на 4-секундному ролику все було б у захисному хвості (TAIL_GUARD_S)
+    pls = auto_fill_profile(prof, 20.0, OVERLAY, silence_points=pts, snap_radius=1.0)
     assert len(pls) == 1 and 1.5 <= pls[0].start <= 2.5, f"Smart pause snap failed: {pls}"
 
     info = probe(main_v)
@@ -290,7 +291,8 @@ for _cls in [merged_mainwindow(ROOT)]:
                     for _e in _t.elts:
                         if isinstance(_e, ast.Attribute) and isinstance(_e.value, ast.Name) and _e.value.id == "self": _asg.add(_e.attr)
     _usd = {n.attr for n in ast.walk(_cls) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"}
-    _qt = {'width','isActiveWindow','resize','setAcceptDrops','setCentralWidget','setMinimumSize','setProperty','setStatusBar','setWindowIcon','setWindowTitle','size','statusBar','style','windowIcon'}
+    _qt = {'width','isActiveWindow','resize','setAcceptDrops','setCentralWidget','setMinimumSize','setProperty','setStatusBar','setWindowIcon','setWindowTitle','size','statusBar','style','windowIcon',
+           'showFullScreen','showMaximized','showNormal','windowState'}
     _miss = sorted(_usd - _asg - _mth - _qt)
     assert not _miss, f"MainWindow missing: {_miss}"
 print("[OK] MainWindow AST check passed")

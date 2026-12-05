@@ -12,6 +12,7 @@ def new_id() -> str:
 
 
 def _from(cls, d: dict):
+    # невідомі (застарілі) ключі ігноруємо: старі library.json / .bsproj відкриваються як раніше
     names = {f.name for f in fields(cls)}
     return cls(**{k: v for k, v in d.items() if k in names})
 
@@ -46,8 +47,6 @@ class BannerProfile:
     bg_dim_fade: float = 0.25    # плавний перехід затемнення (с)
     bg_zoom: bool = False        # плавний мікро-зум фону під час Pause
     bg_zoom_pct: float = 4.0     # сила мікро-зуму (%)
-    ai_bg_remove: bool = False   # видалення фону через ШІ (rembg)
-    ai_cutout_path: str = ""     # шлях до кешованого RGBA .mov без фону
 
     def to_dict(self): return asdict(self)
     @staticmethod

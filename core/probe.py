@@ -101,13 +101,3 @@ def find_speech_pauses(path: str, noise_db: int = -32, min_dur: float = 0.20) ->
     except Exception:
         return []
 
-
-def find_scene_cuts(path: str, threshold: float = 0.35) -> list[float]:
-    """Моменти зміни сцени (монтажні склейки) через фільтр select(scene). Аналіз на зменшеній копії кадру."""
-    import re
-    try:
-        r = run_cmd([find_tool("ffmpeg"), "-v", "info", "-nostdin", "-i", path, "-an",
-                     "-vf", f"scale=160:-2,select='gt(scene\\,{threshold})',showinfo", "-f", "null", "-"])
-        return sorted({round(float(x), 2) for x in re.findall(r"pts_time:([\d.]+)", r.stderr or "")})
-    except Exception:
-        return []

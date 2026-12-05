@@ -1,6 +1,7 @@
 import random
 from typing import cast
 from .models import Placement, PatternTemplate, BannerProfile, PAUSE
+from .timing import fit_before_tail, clamp_duration
 
 
 def auto_fill_profile(
@@ -9,15 +10,17 @@ def auto_fill_profile(
     mode: str | None = None,
     silence_points: list[float] | None = None,
     snap_radius: float = 1.5,
-    scene_cuts: list[float] | None = None,
+    max_duration: float | None = None,
 ) -> list[Placement]:
     """Автоматично розставляє плашку на всю довжину відео за налаштуваннями профілю.
     Якщо передано silence_points (паузи мовлення) і snap_radius > 0, підтягує час появи до найближчої паузи.
+    max_duration — довжина кліпу плашки (core.timing.clip_play_length): поява не довша, без зациклення.
+    В останні TAIL_GUARD_S секунд відео нічого не ставиться.
     """
     if video_duration <= 0.2:
         return []
     m = cast(str, mode or getattr(prof, "auto_mode", PAUSE))
-    dur_base = max(0.2, float(prof.default_duration))
+    dur_base = clamp_duration(max(0.2, float(prof.default_duration)), max_duration)
     g_min = max(0.5, float(getattr(prof, "auto_gap_min", 10.0)))
     g_max = max(g_min, float(getattr(prof, "auto_gap_max", 15.0)))
     cur = max(0.0, float(getattr(prof, "auto_start", 5.0)))
@@ -26,21 +29,15 @@ def auto_fill_profile(
     prev_t = -1.0
     while cur < video_duration - 0.25:
         t_use = cur
-        if (silence_points or scene_cuts) and snap_radius > 0 and cur > 0.3:
-            cands = [sp for sp in (silence_points or []) if abs(sp - cur) <= snap_radius and sp > prev_t + 0.5]
-            cuts = [c for c in (scene_cuts or []) if abs(c - cur) <= snap_radius and c > prev_t + 0.5]
+        if silence_points and snap_radius > 0 and cur > 0.3:
+            cands = [sp for sp in silence_points if abs(sp - cur) <= snap_radius and sp > prev_t + 0.5]
             if cands:
-                # пауза в мовленні поруч зі склейкою — найприродніше місце для плашки
-                near_cut = lambda sp: any(abs(sp - c) <= 0.5 for c in (scene_cuts or []))
-                t_use = min(cands, key=lambda sp: abs(sp - cur) - (snap_radius if near_cut(sp) else 0.0))
-            elif cuts:
-                t_use = min(cuts, key=lambda c: abs(c - cur))
+                t_use = min(cands, key=lambda sp: abs(sp - cur))
 
-        dur = dur_base
-        if m != PAUSE and t_use + dur > video_duration:
-            dur = round(video_duration - t_use, 2)
-            if dur < 0.25:
-                break
+        fitted = fit_before_tail(t_use, dur_base, m, video_duration)
+        if fitted is None:
+            break                       # далі лише захисний хвіст відео
+        dur = fitted
         out.append(Placement(
             profile_id=prof.id,
             mode=m,
@@ -75,6 +72,10 @@ def generate(t: PatternTemplate, video_duration: float) -> list[Placement]:
             dur = round(limit - cur, 2)
             if dur < 0.25:
                 break
+        fitted = fit_before_tail(cur, dur, t.mode, video_duration)
+        if fitted is None:
+            break                       # захисний хвіст відео
+        dur = fitted
         out.append(Placement(
             profile_id=t.profile_ids[i % len(t.profile_ids)],
             mode=t.mode,

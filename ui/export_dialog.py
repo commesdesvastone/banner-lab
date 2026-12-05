@@ -70,7 +70,7 @@ class ExportDialog(QDialog):
     saved_map: {відео: появи}; used_profs: профілі для автозаповнення відео без власних появ."""
 
     def __init__(self, parent, files: list, profs: dict, saved_map: dict, used_profs: list,
-                 single_out: str | None = None, smart_default: bool = True, ui_state: dict | None = None,
+                 single_out: str | None = None, ui_state: dict | None = None,
                  warnings: list | None = None):
         super().__init__(parent)
         self.setWindowTitle("Експорт" if single_out else f"Експорт пачки · {len(files)} відео")
@@ -82,10 +82,10 @@ class ExportDialog(QDialog):
         self.warnings = list(warnings or [])
         self.folder = os.path.dirname(single_out) if single_out else self.ui_state.get("export_folder", "")
         self.tb = TaskbarProgress(parent.window() if parent else self)
-        self._build(smart_default)
+        self._build()
 
     # ---------- інтерфейс ----------
-    def _build(self, smart_default):
+    def _build(self):
         root = QVBoxLayout(self); root.setContentsMargins(22, 18, 22, 16); root.setSpacing(12)
         h1 = QLabel(self.windowTitle()); h1.setStyleSheet("font-size:20px; font-weight:800;")
         self.lbl_summary = QLabel(""); self.lbl_summary.setObjectName("dim")
@@ -135,14 +135,13 @@ class ExportDialog(QDialog):
                 w.setEnabled(False)
             self.e_tpl.setText(Path(self.single_out).stem)
         right.addLayout(g)
-        self.k_smart = QCheckBox("Smart Copy (копіювати чисті ділянки)"); self.k_smart.setChecked(smart_default)
         self.k_loud = QCheckBox("Вирівняти гучність (−14 LUFS)")
         self.k_loud.setToolTip("Рівень, який рекомендують Reels / TikTok / Shorts: ролик не звучатиме тихіше за інші.\n"
                                "Основний звук під Overlay-плашкою зі звуком приглушується завжди.")
         self.k_loud.setChecked(bool(self.ui_state.get("export_loudness", True)))
         right.addWidget(self.k_loud)
         self.k_notify = QCheckBox("Сповістити, коли все готово"); self.k_notify.setChecked(bool(self.ui_state.get("export_notify", True)))
-        right.addWidget(self.k_smart); right.addWidget(self.k_notify); right.addStretch()
+        right.addWidget(self.k_notify); right.addStretch()
         rw = QWidget(); rw.setLayout(right); rw.setFixedWidth(300)
         body.addWidget(rw)
         root.addLayout(body, 1)
@@ -177,25 +176,24 @@ class ExportDialog(QDialog):
             if not self.folder:
                 return
         draft = PRESETS[self.c_preset.currentIndex()][1]
-        smart, workers, tpl = self.k_smart.isChecked(), self.s_par.value(), self.e_tpl.text().strip() or "{profile}"
+        workers, tpl = self.s_par.value(), self.e_tpl.text().strip() or "{profile}"
         loud = self.k_loud.isChecked()
         self.ui_state.update(export_folder=self.folder if not self.single_out else self.ui_state.get("export_folder", ""),
                              export_preset=self.c_preset.currentIndex(), export_parallel=workers,
                              export_template=tpl if not self.single_out else self.ui_state.get("export_template", "{profile}"),
                              export_notify=self.k_notify.isChecked(), export_loudness=loud)
-        for w in (self.b_start, self.c_preset, self.s_par, self.e_tpl, self.b_folder, self.k_smart, self.k_loud):
+        for w in (self.b_start, self.c_preset, self.s_par, self.e_tpl, self.b_folder, self.k_loud):
             w.setEnabled(False)
         files, profs, saved, used, folder, single = self.files, self.profs, self.saved_map, self.used_profs, self.folder, self.single_out
 
         def job(wk: _Worker):
-            jobs = plan_jobs(files, saved, used, profs, folder or os.path.dirname(single), name_template=tpl,
-                             scene_cuts=bool(self.ui_state.get("autofill_scene", False)))
+            jobs = plan_jobs(files, saved, used, profs, folder or os.path.dirname(single), name_template=tpl)
             if single:
                 src, _, pr, info = jobs[0]
                 jobs = [(src, single, pr, info)]
             wk.planned.emit([(j[0], j[1]) for j in jobs])
             run_batch(jobs, profs, lambda v, m: wk.overall.emit(v, m), wk.cancel,
-                      workers=1 if single else workers, smart=smart, item_cb=lambda i, v, st: wk.item.emit(i, v, st),
+                      workers=1 if single else workers, item_cb=lambda i, v, st: wk.item.emit(i, v, st),
                       draft=draft, loudness=loud)
 
         self.t0 = time.monotonic()
