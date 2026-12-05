@@ -47,6 +47,10 @@ class BannerProfile:
     bg_dim_fade: float = 0.25    # плавний перехід затемнення (с)
     bg_zoom: bool = False        # плавний мікро-зум фону під час Pause
     bg_zoom_pct: float = 4.0     # сила мікро-зуму (%)
+    # з якими налаштуваннями поява цього профілю була востаннє (позиція, розмір, ефекти; ключі — REMEMBER_KEYS).
+    # Нові появи (скидання з бібліотеки, «Додати на відео», автозаповнення вручну) беруть їх звідси.
+    # Старі library.json без цього поля відкриваються з {} — тобто зі значеннями самого профілю.
+    last_used: dict = field(default_factory=dict)
 
     def to_dict(self): return asdict(self)
     @staticmethod
@@ -100,6 +104,34 @@ class Placement:
     def to_dict(self): return asdict(self)
     @staticmethod
     def from_dict(d): return _from(Placement, d)
+
+
+# поля появи, які профіль запам'ятовує з останнього використання (обрізка/швидкість — властивість кліпу, не появи)
+REMEMBER_KEYS = ("cx", "cy", "scale", "rotation", "fade_in", "fade_out", "anim_type", "anim_dur",
+                 "bg_dim", "bg_dim_fade", "bg_zoom", "bg_zoom_pct", "audio")
+
+
+def remember_use(prof: BannerProfile, pl: Placement) -> bool:
+    """Запам'ятати в профілі налаштування появи (позиція, розмір, ефекти, режим, тривалість).
+    Повертає True, якщо щось змінилось (тоді library.json варто зберегти)."""
+    r = pl.resolved(prof)
+    r["audio"] = pl.audio
+    lu = {k: r[k] for k in REMEMBER_KEYS if r.get(k) is not None}
+    changed = lu != prof.last_used or prof.auto_mode != pl.mode or abs(prof.default_duration - pl.duration) > 1e-6
+    prof.last_used = lu
+    prof.auto_mode = pl.mode
+    prof.default_duration = round(float(pl.duration), 2)
+    return changed
+
+
+def placement_from_profile(prof: BannerProfile, start: float, duration: float, mode: str | None = None) -> Placement:
+    """Нова поява з останніми налаштуваннями профілю. Поле, що збігається зі значенням профілю, лишається None
+    (успадковується — зміни «для всіх» його зачеплять); відмінне — стає власним значенням появи."""
+    pl = Placement(profile_id=prof.id, mode=mode or prof.auto_mode, start=start, duration=duration)
+    for k, v in (prof.last_used or {}).items():
+        if k in REMEMBER_KEYS and v is not None and v != getattr(prof, k, None):
+            setattr(pl, k, v)
+    return pl
 
 
 @dataclass

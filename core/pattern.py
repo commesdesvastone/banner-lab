@@ -1,6 +1,6 @@
 import random
 from typing import cast
-from .models import Placement, PatternTemplate, BannerProfile, PAUSE
+from .models import Placement, PatternTemplate, BannerProfile, PAUSE, placement_from_profile
 from .timing import fit_before_tail, clamp_duration
 
 
@@ -38,12 +38,8 @@ def auto_fill_profile(
         if fitted is None:
             break                       # далі лише захисний хвіст відео
         dur = fitted
-        out.append(Placement(
-            profile_id=prof.id,
-            mode=m,
-            start=round(t_use, 2),
-            duration=round(dur, 2),
-        ))
+        # позиція, розмір і ефекти — з останнього використання профілю (BannerProfile.last_used)
+        out.append(placement_from_profile(prof, round(t_use, 2), round(dur, 2), m))
         prev_t = t_use
         gap = random.uniform(g_min, g_max) if g_max > g_min else g_min
         cur = t_use + (gap if m == PAUSE else (dur + gap))

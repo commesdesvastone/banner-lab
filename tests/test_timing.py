@@ -158,9 +158,44 @@ def test_old_profile_fields_ignored():
     print("[OK] old library.json with AI-background fields still loads")
 
 
+def test_profile_remembers_last_use():
+    import json
+    from core.models import remember_use, placement_from_profile
+    # старий профіль без last_used відкривається зі значеннями за замовчуванням
+    old = {k: v for k, v in BannerProfile(name="Old").to_dict().items() if k != "last_used"}
+    p = BannerProfile.from_dict(old)
+    assert p.last_used == {}
+    pl0 = placement_from_profile(p, 1.0, 3.0)
+    assert (pl0.cx, pl0.cy, pl0.scale, pl0.mode) == (None, None, None, p.auto_mode), "без пам'яті — значення профілю"
+    # поява змінена — профіль пам'ятає позицію, розмір, ефекти, режим і тривалість
+    pl = Placement(profile_id=p.id, mode=OVERLAY, start=2.0, duration=4.5, cx=0.2, cy=0.8, scale=0.5,
+                   fade_in=0.3, anim_type="pop", audio=True)
+    assert remember_use(p, pl) and not remember_use(p, pl)
+    assert p.auto_mode == OVERLAY and p.default_duration == 4.5
+    # round-trip через JSON (library.json)
+    p2 = BannerProfile.from_dict(json.loads(json.dumps(p.to_dict())))
+    assert p2.last_used == p.last_used and p2.last_used["cx"] == 0.2 and p2.last_used["anim_type"] == "pop"
+    from core.store import Library
+    lib_path = os.path.join(tempfile.mkdtemp(prefix="bl_lib_"), "library.json")
+    lib = Library(lib_path); lib.profiles[p.id] = p; lib.save()
+    assert Library(lib_path).profiles[p.id].last_used == p.last_used, "library.json зберігає last_used"
+    with open(lib_path, "w", encoding="utf-8") as fh:            # старий library.json без last_used
+        json.dump({"profiles": [old], "templates": []}, fh)
+    assert Library(lib_path).profiles[old["id"]].last_used == {}
+    nxt = placement_from_profile(p2, 7.0, 4.5)
+    r = nxt.resolved(p2)
+    assert (r["cx"], r["cy"], r["scale"], r["fade_in"], r["anim_type"], nxt.audio, nxt.mode) == (0.2, 0.8, 0.5, 0.3, "pop", True, OVERLAY)
+    assert nxt.rotation is None, "поле, що збігається з профілем, успадковується (None)"
+    # автозаповнення теж бере останні налаштування
+    pls = auto_fill_profile(p2, 60.0, OVERLAY)
+    assert pls and all(x.resolved(p2)["cx"] == 0.2 and x.resolved(p2)["scale"] == 0.5 for x in pls)
+    print("[OK] profile remembers last-used appearance settings; old profiles load")
+
+
 if __name__ == "__main__":
     test_preview_matches_export()
     test_tail_guard()
     test_no_banner_loop()
     test_old_profile_fields_ignored()
+    test_profile_remembers_last_use()
     print("\nALL TIMING TESTS PASSED")
