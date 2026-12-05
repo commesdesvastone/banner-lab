@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
 from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
-from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_wand, ico_info, ico_fullscreen
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_info, ico_fullscreen
 from .common import spin, ProfileListWidget, VideoDropOverlay
 
 
@@ -107,14 +107,11 @@ class BuildMixin:
         self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: Проєкт ▾")
         self.btn_update.clicked.connect(self.open_updater)
 
-        self.btn_autofill = QPushButton("Автозаповнення"); self.btn_autofill.setIcon(ico_wand("#d8d4e2"))
-        self.btn_autofill.setToolTip("Розставити вибрану плашку по всьому відео (у паузах мовлення)")
-        self.btn_autofill.clicked.connect(self.add_placement)
         b_exp = QPushButton("Експорт MP4"); b_exp.setIcon(ico_export("#ffffff")); b_exp.setObjectName("primary")
         b_exp.setToolTip("Експортувати поточне відео або всю пачку (Ctrl+E)"); b_exp.clicked.connect(self.export_video)
 
         self.btn_export = b_exp
-        for w_ in (self.btn_undo, self.btn_redo, self.btn_proj, self.btn_update, self.btn_compact, self.btn_exit_compact, self.btn_autofill, b_exp):
+        for w_ in (self.btn_undo, self.btn_redo, self.btn_proj, self.btn_update, self.btn_compact, self.btn_exit_compact, b_exp):
             nav_top.addWidget(w_)
         self.btn_compact.setVisible(False)      # перемикач — у «Меню ▾» і Ctrl+M
         self.btn_update.setVisible(False)       # показується лише коли є оновлення

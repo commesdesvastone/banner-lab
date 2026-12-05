@@ -144,6 +144,11 @@ for fs in (False, True):
     assert w.tools_col.indexOf(w.btn_fullscreen) == 0
 w.btn_fullscreen.setChecked(False); w.btn_safe_zone.setChecked(False); app.processEvents()
 print("[OK] fullscreen button lives in the tool column, never over the frame / Safe-zone")
+# --- кнопки «Автозаповнення» в шапці більше немає (дублювала «Додати на відео»)
+from PySide6.QtWidgets import QAbstractButton
+assert not hasattr(w, "btn_autofill")
+assert not [b for b in w.findChildren(QAbstractButton) if "Автозаповнення" in (b.text() + b.toolTip())], "кнопка «Автозаповнення»"
+print("[OK] no «Автозаповнення» button")
 # --- ручне додавання в останні 12 с відео — відмова
 assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
 print("[OK] manual placement refused inside the tail guard")

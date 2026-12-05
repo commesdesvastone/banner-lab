@@ -140,21 +140,6 @@ def ico_preview(color: str = "#d6d3e0") -> QIcon:
     return QIcon(pm)
 
 
-def ico_wand(color: str = "#ff5c85") -> QIcon:
-    pm, p = _canvas(32)
-    pen = QPen(QColor(color), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.drawLine(QPointF(7, 25), QPointF(21, 11))
-    p.drawLine(QPointF(21, 5), QPointF(21, 9))
-    p.drawLine(QPointF(19, 7), QPointF(23, 7))
-    p.drawLine(QPointF(25, 11), QPointF(25, 15))
-    p.drawLine(QPointF(23, 13), QPointF(27, 13))
-    p.drawLine(QPointF(13, 6), QPointF(13, 9))
-    p.drawLine(QPointF(11.5, 7.5), QPointF(14.5, 7.5))
-    p.end()
-    return QIcon(pm)
-
-
 def ico_info(color: str = "#ff5c85") -> QIcon:
     pm, p = _canvas(32)
     pen = QPen(QColor(color), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)

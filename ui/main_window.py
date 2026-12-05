@@ -170,7 +170,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self._normal_size = self.size()
             self.left_card.hide(); self.btn_exit_compact.show(); self.tools_col_set(False)
             self.lbl_info.hide(); self.lbl_hint.hide()
-            for _w in (self.lbl_projname, self.lbl_saved, self.btn_autofill): _w.hide()
+            for _w in (self.lbl_projname, self.lbl_saved): _w.hide()
             self.btn_play.setFixedSize(34, 34); self.btn_play.setStyleSheet("border-radius:17px;"); self.vol.setFixedWidth(48)
             self.right_panel.setParent(None)
             self.left_panel.setParent(None)
@@ -246,14 +246,12 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
 
     def _adapt_header(self):
         """Вузьке вікно: спершу ховаємо назву проєкту, потім підписи другорядних кнопок (лишаються іконки)."""
-        if not hasattr(self, "btn_autofill") or getattr(self, "_preview_fs", False):
+        if not hasattr(self, "lbl_projname") or getattr(self, "_preview_fs", False):
             return                                   # на весь екран шапка прихована
         w = self.width()
         full = not self._compact
         self.lbl_projname.setVisible(full and w >= 1320)
         self.lbl_saved.setVisible(full and w >= 1420)
-        self.btn_autofill.setVisible(full)
-        self.btn_autofill.setText("Автозаповнення" if w >= 1200 else "")
         self.btn_update.setText(getattr(self, "_upd_text", "Оновити") if w >= 1100 else "")
         self.btn_proj.setText("Меню ▾" if w >= 1000 else "▾")
 

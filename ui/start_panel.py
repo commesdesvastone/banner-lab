@@ -59,7 +59,7 @@ class StartPanel(QWidget):
         self.recent_box = QVBoxLayout(); self.recent_box.setSpacing(4); lay.addLayout(self.recent_box)
 
         steps = QLabel("<b style='color:#fff'>1.</b> Додайте плашку з зеленим фоном у бібліотеку<br>"
-                       "<b style='color:#fff'>2.</b> Киньте відео — «Автозаповнення» розставить плашки<br>"
+                       "<b style='color:#fff'>2.</b> Киньте відео — «Додати на відео» розставить плашки<br>"
                        "<b style='color:#fff'>3.</b> Підправте на таймлайні й натисніть «Експорт»")
         steps.setWordWrap(True); steps.setObjectName("dim")
         steps.setStyleSheet("border:1px solid #262230; border-radius:10px; padding:10px; line-height:150%;")
