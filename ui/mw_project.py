@@ -5,7 +5,7 @@ import os
 from PySide6.QtWidgets import QFileDialog
 
 from core.models import Project, Placement, new_id
-from core.probe import find_speech_pauses
+from core.probe import find_speech_pauses, probe
 from core.pattern import auto_fill_profile
 from core.timing import TAIL_GUARD_S, clamp_duration, fit_before_tail
 from .dialogs import AutoFillDialog, show_notice
@@ -170,6 +170,43 @@ class ProjectMixin:
             pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=fitted)
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
+
+    def banner_box_frac(self, prof, scale: float) -> tuple[float, float]:
+        """Розмір повного кадру плашки як частка кадру відео (ширина, висота) при масштабі scale."""
+        W, H = self.video_size()
+        try:
+            bi = probe(prof.path); bw, bh = max(1, bi.width), max(1, bi.height)
+        except Exception:
+            bw, bh = 16, 9
+        return scale, scale * W * bh / bw / max(1, H)
+
+    def drop_center(self, prof, cx: float, cy: float) -> tuple[float, float]:
+        """Центр плашки в точці скидання, але так, щоб плашка лишалась у кадрі (якщо вона менша за кадр)."""
+        fw, fh = self.banner_box_frac(prof, prof.scale)
+        def _clamp(v: float, half: float) -> float:
+            return 0.5 if half >= 0.5 else min(max(v, half), 1.0 - half)
+        return round(_clamp(cx, fw / 2), 4), round(_clamp(cy, fh / 2), 4)
+
+    def add_placement_at(self, profile_id: str, cx: float, cy: float) -> bool:
+        """Перетягування картки з бібліотеки на прев'ю (ПКМ): одна поява на позиції курсора, як «Додати на відео» →
+        «одна поява»: у момент курсора відтворення, тривалість за правилами кліпу, захисний хвіст відео."""
+        p = self.profile_of(profile_id)
+        if not p or not self.info:
+            return False
+        if self.current_profile_id != p.id:
+            self.current_profile_id = p.id; self.refresh_profiles()
+        t = round(self.cur_time(), 2)
+        dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
+        fitted = self._fit_manual(t, dur, p.auto_mode)
+        if fitted is None:
+            return False
+        cx, cy = self.drop_center(p, cx, cy)
+        self.push_undo()
+        pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=fitted, cx=cx, cy=cy)
+        self.project.placements.append(pl); self.selected_id = pl.id
+        self.mark_dirty(); self.refresh_all()
+        self.statusBar().showMessage(f"Додано «{p.name}» о {t:.2f} с", 3000)
+        return True
 
     def _fit_manual(self, start: float, duration: float, mode: str) -> float | None:
         """Ручне додавання: в останні TAIL_GUARD_S с відео не ставимо (статус-повідомлення); Overlay обрізаємо до зони."""

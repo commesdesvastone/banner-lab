@@ -172,7 +172,7 @@ class BuildMixin:
         b_add.setToolTip("Додати вибрану плашку на відео (або двічі клацніть картку)")
         lv.addWidget(b_add)
 
-        lbl_p_hint = QLabel("Двічі клацніть картку — додати · ПКМ — дії")
+        lbl_p_hint = QLabel("Двічі клацніть картку — додати · ПКМ — дії · затисніть ПКМ і тягніть на кадр — плашка стане там")
         lbl_p_hint.setObjectName("dim"); lbl_p_hint.setWordWrap(True); lv.addWidget(lbl_p_hint)
 
         lcl.addWidget(self.left_panel, 1)

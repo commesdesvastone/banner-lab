@@ -1,13 +1,14 @@
 """Спільне для модулів головного вікна: константи, дрібні хелпери, віджети."""
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPen, QPainter, QValidator
-from PySide6.QtWidgets import (QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox)
+from PySide6.QtCore import Qt, QTimer, Signal, QMimeData, QPoint, QPointF, QRectF
+from PySide6.QtGui import QColor, QPen, QPainter, QValidator, QDrag
+from PySide6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox)
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv"}
 VIDEO_FILTER = "Відео (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv);;Усі файли (*)"
 GHOST = "ghost"
+BANNER_MIME = "application/x-bannerlab-profile"   # перетягування картки плашки з бібліотеки на прев'ю
 
 
 def parse_time(text: str):
@@ -77,11 +78,54 @@ class ClampSpin(QDoubleSpinBox):
 
 
 class ProfileListWidget(QListWidget):
-    """Список профілів із прямим Drag & Drop банерів і контекстним меню ПКМ."""
+    """Список профілів із прямим Drag & Drop банерів і контекстним меню ПКМ.
+    Затиснута ПРАВА кнопка + рух — перетягування картки на прев'ю (BANNER_MIME = id профілю);
+    просто клік ПКМ, як і раніше, відкриває меню. ЛКМ працює як завжди (без перетягування)."""
     def __init__(self, win):
         super().__init__()
         self.win = win
         self.setAcceptDrops(True)
+        self._rdrag_pos: QPoint | None = None
+        self._rdrag_item = None
+        self._suppress_menu = False
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.RightButton:
+            self._rdrag_pos = e.position().toPoint(); self._rdrag_item = self.itemAt(self._rdrag_pos)
+            self._suppress_menu = False
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if (self._rdrag_pos is not None and e.buttons() & Qt.MouseButton.RightButton
+                and (e.position().toPoint() - self._rdrag_pos).manhattanLength() >= QApplication.startDragDistance()):
+            it, self._rdrag_pos = self._rdrag_item, None
+            pid = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+            if pid and pid in self.win.library.profiles:
+                self._suppress_menu = True          # після перетягування меню ПКМ не показуємо
+                self.start_banner_drag(it, pid)
+                return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.RightButton:
+            self._rdrag_pos = None
+        super().mouseReleaseEvent(e)
+
+    def viewportEvent(self, e):
+        # на Windows QContextMenuEvent приходить після відпускання ПКМ — після перетягування його гасимо
+        if e.type() == e.Type.ContextMenu and self._suppress_menu:
+            self._suppress_menu = False
+            e.accept(); return True
+        return super().viewportEvent(e)
+
+    def start_banner_drag(self, item, pid: str):
+        md = QMimeData(); md.setData(BANNER_MIME, pid.encode("utf-8"))
+        drag = QDrag(self); drag.setMimeData(md)
+        pm = item.icon().pixmap(self.iconSize())
+        if not pm.isNull():
+            drag.setPixmap(pm); drag.setHotSpot(QPoint(pm.width() // 2, pm.height() // 2))
+        drag.exec(Qt.DropAction.CopyAction)
+        if getattr(self.win, "drop_overlay", None): self.win.drop_overlay.stop()
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -113,13 +157,25 @@ class VideoDropOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._phase = 0.0
         self._count = 1
+        self._banner: tuple[QRectF, str] | None = None   # перетягування плашки: (рамка в координатах оверлея, підпис)
         self._timer = QTimer(self)
         self._timer.setInterval(30)
         self._timer.timeout.connect(self._tick)
         self.hide()
 
     def start(self, count: int = 1):
-        self._count = max(1, count)
+        self._count = max(1, count); self._banner = None
+        if not self.isVisible():
+            self._phase = 0.0
+            self.show()
+            self.raise_()
+        if not self._timer.isActive():
+            self._timer.start()
+        self.update()
+
+    def start_banner(self, rect: QRectF, caption: str):
+        """Підсвітка скидання плашки: без темної підкладки (видно кадр), рамка там, де стане плашка."""
+        self._banner = (QRectF(rect), caption)
         if not self.isVisible():
             self._phase = 0.0
             self.show()
@@ -129,6 +185,7 @@ class VideoDropOverlay(QWidget):
         self.update()
 
     def stop(self):
+        self._banner = None
         if self._timer.isActive():
             self._timer.stop()
         if self.isVisible():
@@ -145,11 +202,13 @@ class VideoDropOverlay(QWidget):
 
     def paintEvent(self, _):
         import math
-        from PySide6.QtCore import QRectF, QPointF
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
         if w < 40 or h < 40:
+            return
+        if self._banner is not None:
+            self._paint_banner(p, w, h)
             return
 
         # Темна напівпрозора підкладка
@@ -192,6 +251,26 @@ class VideoDropOverlay(QWidget):
         f2 = p.font(); f2.setPointSize(9); f2.setBold(False); p.setFont(f2)
         p.drawText(QRectF(20, cy + 62, w - 40, 22), Qt.AlignmentFlag.AlignCenter, "Готово до монтажу 9:16")
 
+
+
+    def _paint_banner(self, p: QPainter, w: int, h: int):
+        import math
+        rect, caption = self._banner  # type: ignore[misc]
+        pulse = 0.5 + 0.5 * math.sin(self._phase)
+        pen = QPen(QColor(255, 46, 99, int(150 + 100 * pulse)), 2.0, Qt.PenStyle.DashLine)
+        pen.setDashPattern([7, 6]); pen.setDashOffset(-self._phase * 2.5)
+        p.setPen(pen); p.setBrush(QColor(255, 46, 99, int(10 + 10 * pulse)))
+        p.drawRoundedRect(QRectF(6, 6, w - 12, h - 12), 12, 12)          # уся зона скидання
+        p.setPen(QPen(QColor("#ff2e63"), 2.0)); p.setBrush(QColor(255, 46, 99, 46))
+        p.drawRoundedRect(rect, 6, 6)                                      # де стане плашка
+        c = rect.center()
+        p.setPen(QPen(QColor("#ffffff"), 1.6))
+        p.drawLine(QPointF(c.x() - 7, c.y()), QPointF(c.x() + 7, c.y())); p.drawLine(QPointF(c.x(), c.y() - 7), QPointF(c.x(), c.y() + 7))
+        f = p.font(); f.setPointSize(9); f.setBold(True); p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance(caption) + 22
+        pill = QRectF((w - tw) / 2, 14, tw, 26)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(12, 10, 18, 225)); p.drawRoundedRect(pill, 13, 13)
+        p.setPen(QColor("#ffffff")); p.drawText(pill, Qt.AlignmentFlag.AlignCenter, caption)
 
 
 class TimeSpin(QDoubleSpinBox):

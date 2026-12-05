@@ -149,6 +149,56 @@ from PySide6.QtWidgets import QAbstractButton
 assert not hasattr(w, "btn_autofill")
 assert not [b for b in w.findChildren(QAbstractButton) if "Автозаповнення" in (b.text() + b.toolTip())], "кнопка «Автозаповнення»"
 print("[OK] no «Автозаповнення» button")
+# --- перетягування картки плашки з бібліотеки на прев'ю (затиснута ПКМ)
+from ui.common import BANNER_MIME
+plw = w.profile_list
+card = next(plw.item(i) for i in range(plw.count()) if plw.item(i).data(Qt.ItemDataRole.UserRole) == prof.id)
+started = []; plw.start_banner_drag = lambda it_, pid: started.append(pid)
+cpos = plw.visualItemRect(card).center()
+QTest.mousePress(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
+from PySide6.QtGui import QMouseEvent
+mv = QMouseEvent(QEvent.Type.MouseMove, QPointF(cpos + QPoint(30, 0)), QPointF(plw.viewport().mapToGlobal(cpos + QPoint(30, 0))),
+                 Qt.MouseButton.NoButton, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+app.sendEvent(plw.viewport(), mv)
+print("right-drag started", started); assert started == [prof.id], "ПКМ + рух починає перетягування картки"
+menus = []; plw.customContextMenuRequested.disconnect(); plw.customContextMenuRequested.connect(lambda pos_: menus.append(pos_))
+from PySide6.QtGui import QContextMenuEvent
+app.sendEvent(plw.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, cpos, plw.viewport().mapToGlobal(cpos))); assert menus == [], "після перетягування меню ПКМ не з'являється"
+QTest.mousePress(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
+QTest.mouseRelease(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
+app.sendEvent(plw.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, cpos, plw.viewport().mapToGlobal(cpos))); assert len(menus) == 1, "звичайний клік ПКМ — меню як раніше"
+w.view.dropped.disconnect(); w.view.dropped.connect(w.on_view_drop)
+_mds = []                                   # QMimeData живе, поки живе подія (інакше — падіння в Qt)
+def bmd():
+    m = QMimeData(); m.setData(BANNER_MIME, prof.id.encode()); _mds.append(m); return m
+def view_pt(fx, fy):
+    return QPointF(w.view.mapFromScene(QPointF(fx * W, fy * H)))
+real_dur = w.info.duration; w.info.duration = 40.0          # 10-секундне тестове відео: щоб момент був поза хвостом
+w.seek(3.0, throttle=False); app.processEvents()
+n0, u0 = len(w.project.placements), len(w._undo_stack)
+de = QDragEnterEvent(view_pt(0.25, 0.3).toPoint(), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+w.view.dragEnterEvent(de); assert de.isAccepted() and w.drop_overlay.isVisible() and w.drop_overlay._banner is not None, "підсвітка скидання плашки"
+dr = QDropEvent(view_pt(0.25, 0.3), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+w.view.dropEvent(dr); app.processEvents()
+assert not w.drop_overlay.isVisible()
+assert len(w.project.placements) == n0 + 1 and len(w._undo_stack) == u0 + 1
+new = w.project.placements[-1]; print("dropped at", new.start, new.cx, new.cy, new.duration, new.mode)
+assert new.profile_id == prof.id and abs(new.start - round(w.cur_time(), 2)) < 0.05 and w.selected_id == new.id
+assert abs(new.cx - 0.25) < 0.01 and abs(new.cy - 0.3) < 0.01, "центр плашки — у точці скидання"
+assert new.duration <= w._banner_max_dur(prof) + 1e-6, "тривалість ≤ довжини кліпу"
+dr = QDropEvent(view_pt(0.01, 0.995), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+w.view.dropEvent(dr); app.processEvents(); edge = w.project.placements[-1]
+fw, fh = w.banner_box_frac(prof, prof.scale); print("edge drop", edge.cx, edge.cy, "half box", fw / 2, fh / 2)
+assert abs(edge.cx - fw / 2) < 0.01 and abs(edge.cy - (1 - fh / 2)) < 0.01, "плашка біля краю не виходить за кадр"
+# скидання в останні 12 с відео — відмова з повідомленням
+w.info.duration = real_dur; w.seek(real_dur - 1.0, throttle=False); app.processEvents()
+n1 = len(w.project.placements)
+dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+w.view.dropEvent(dr); app.processEvents()
+print("tail drop:", w.statusBar().currentMessage().encode("unicode_escape")[:60])
+assert len(w.project.placements) == n1 and "не додано" in w.statusBar().currentMessage(), "скидання в хвості відхилено"
+w.project.placements = [x for x in w.project.placements if x not in (new, edge)]; w.refresh_all()
+print("[OK] right-drag banner card onto preview: placement at drop point, clamped, tail guard")
 # --- ручне додавання в останні 12 с відео — відмова
 assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
 print("[OK] manual placement refused inside the tail guard")
