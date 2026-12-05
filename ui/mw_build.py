@@ -163,16 +163,17 @@ class BuildMixin:
         self.profile_list.setIconSize(QSize(96, 64)); self.profile_list.setGridSize(QSize(112, 122))
         self.profile_list.setWordWrap(True); self.profile_list.setSpacing(2)
         self.profile_list.currentItemChanged.connect(self.on_profile_selected)
-        self.profile_list.itemDoubleClicked.connect(lambda it: None if self._is_add_tile(it) else self.add_placement())
+        self.profile_list.itemDoubleClicked.connect(           # як перетягування: «На всю довжину відео» без діалогу
+            lambda it: None if self._is_add_tile(it) else self.add_placement_at(it.data(Qt.ItemDataRole.UserRole)))
         self.profile_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.profile_list.customContextMenuRequested.connect(self.on_profile_context_menu)
         lv.addWidget(self.profile_list, 1)
 
         b_add = QPushButton("➜ Додати на відео"); b_add.setObjectName("accent_soft"); b_add.clicked.connect(self.add_placement)
-        b_add.setToolTip("Додати вибрану плашку на відео (або двічі клацніть картку)")
+        b_add.setToolTip("Додати вибрану плашку на відео: діалог налаштувань (перетягування чи подвійний клік — одразу на всю довжину)")
         lv.addWidget(b_add)
 
-        lbl_p_hint = QLabel("Двічі клацніть картку або перетягніть її на кадр — додати · ПКМ — дії")
+        lbl_p_hint = QLabel("Перетягніть картку на кадр або двічі клацніть — на всю довжину відео з налаштуваннями «Додати на відео» · ПКМ — дії")
         lbl_p_hint.setObjectName("dim"); lbl_p_hint.setWordWrap(True); lv.addWidget(lbl_p_hint)
 
         lcl.addWidget(self.left_panel, 1)

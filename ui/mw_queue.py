@@ -7,7 +7,6 @@ from PySide6.QtCore import Qt, QRectF
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog)
 
 from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME
-from .timeline import fmt_time
 
 
 class QueueMixin:
@@ -53,7 +52,7 @@ class QueueMixin:
             cx, cy, sc = self.remembered_geometry(prof)      # плашка стане туди, де була востаннє
             W, H = self.video_size(); fw, fh = self.banner_box_frac(prof, sc)
             box = self.view.mapFromScene(QRectF((cx - fw / 2) * W, (cy - fh / 2) * H, fw * W, fh * H)).boundingRect()
-            self.drop_overlay.start_banner(QRectF(box), f"Відпустіть — «{prof.name}» з'явиться о {fmt_time(self.cur_time())}")
+            self.drop_overlay.start_banner(QRectF(box), f"Відпустіть — «{prof.name}» на всю довжину відео")
             e.setDropAction(Qt.DropAction.CopyAction); e.accept()
             return
         self.dragEnterEvent(e)

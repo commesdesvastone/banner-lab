@@ -235,21 +235,8 @@ class ProjectMixin:
         d = AutoFillDialog(self, p, self.info.duration, getattr(p, "auto_mode", self.mode_new))
         if not d.exec(): return
         self.library.save()
-        if d.action == "full": self.push_undo()
         if d.action == "full":
-            if d.replace.isChecked():
-                self.project.placements = [x for x in self.project.placements if x.profile_id != p.id]
-            spts = self._get_silence_points(self.orig_video) if d.smart_pause.isChecked() else None
-            rad = d.snap_rad.value() if d.smart_pause.isChecked() else 0.0
-            pls = auto_fill_profile(p, self.info.duration, p.auto_mode, silence_points=spts, snap_radius=rad,
-                                    max_duration=self._banner_max_dur(p))
-            self.project.placements.extend(pls)
-            self.selected_id = None
-            # Якщо є пачка відео — також автоматично підлаштовуємо під довжину кожного відео в пачці!
-            if len(self._video_queue) > 1:
-                self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
-            self.mark_dirty(); self.refresh_all()
-            self.statusBar().showMessage(f"Додано {len(pls)} появ «{p.name}» на всю довжину відео", 4000)
+            self.fill_profile_full(p)
         elif d.action == "single":
             t = round(self.cur_time(), 2)
             dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
@@ -260,6 +247,32 @@ class ProjectMixin:
             pl = placement_from_profile(p, placed[0], placed[1])
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
+
+    def fill_profile_full(self, p) -> int:
+        """«На всю довжину відео» з налаштуваннями діалогу «Додати на відео», збереженими в профілі
+        (режим, тривалість, перша поява, пауза між, розумна пауза ± с, заміна попередніх появ).
+        Один код і для кнопки діалогу, і для перетягування / подвійного кліку по картці. Один крок Ctrl+Z."""
+        if not self.info:
+            return 0
+        spts = self._get_silence_points(self.orig_video) if p.auto_smart_pause else None
+        rad = p.auto_snap_radius if p.auto_smart_pause else 0.0
+        pls = auto_fill_profile(p, self.info.duration, p.auto_mode, silence_points=spts, snap_radius=rad,
+                                max_duration=self._banner_max_dur(p))
+        if not pls:
+            self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
+                                         f"(Pause — не в останні {TAIL_GUARD_S:g} с; Overlay має доіграти до кінця)", 6000)
+            return 0
+        self.push_undo()
+        if p.auto_replace:
+            self.project.placements = [x for x in self.project.placements if x.profile_id != p.id]
+        self.project.placements.extend(pls)
+        self.selected_id = None
+        # Якщо є пачка відео — також автоматично підлаштовуємо під довжину кожного відео в пачці!
+        if len(self._video_queue) > 1:
+            self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
+        self.mark_dirty(); self.refresh_all()
+        self.statusBar().showMessage(f"Додано {len(pls)} появ «{p.name}» на всю довжину відео", 4000)
+        return len(pls)
 
     def banner_box_frac(self, prof, scale: float) -> tuple[float, float]:
         """Розмір повного кадру плашки як частка кадру відео (ширина, висота) при масштабі scale."""
@@ -277,26 +290,15 @@ class ProjectMixin:
         return lu.get("cx", prof.cx), lu.get("cy", prof.cy), lu.get("scale", prof.scale)
 
     def add_placement_at(self, profile_id: str) -> bool:
-        """Перетягування картки з бібліотеки на прев'ю (ЛКМ): одна поява в момент курсора відтворення,
-        на позиції й з розміром, з якими профіль використано востаннє, на всю довжину кліпу плашки
-        (зображення — збережена тривалість). Pause — не в захисному хвості; Overlay — зсувається, щоб доіграв."""
+        """Перетягування картки з бібліотеки на прев'ю (ЛКМ) або подвійний клік по картці: те саме, що
+        «Додати на відео» → «На всю довжину відео» з налаштуваннями діалогу цього профілю, але без діалогу.
+        Позиція й розмір — з останнього використання профілю."""
         p = self.profile_of(profile_id)
         if not p or not self.info:
             return False
         if self.current_profile_id != p.id:
             self.current_profile_id = p.id; self.refresh_profiles()
-        t = round(self.cur_time(), 2)
-        full = self._banner_max_dur(p)
-        dur = full if full is not None else p.default_duration
-        placed = self._place_manual(t, dur, p.auto_mode)
-        if placed is None:
-            return False
-        self.push_undo()
-        pl = placement_from_profile(p, placed[0], placed[1])
-        self.project.placements.append(pl); self.selected_id = pl.id
-        self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage(f"Додано «{p.name}» о {placed[0]:.2f} с", 3000)
-        return True
+        return self.fill_profile_full(p) > 0
 
     def _place_manual(self, start: float, duration: float, mode: str) -> tuple[float, float] | None:
         """Ручне додавання (core.timing.place_manual): Pause — не в останні TAIL_GUARD_S с відео;

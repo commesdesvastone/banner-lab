@@ -179,43 +179,65 @@ def bmd():
     m = QMimeData(); m.setData(BANNER_MIME, prof.id.encode()); _mds.append(m); return m
 def view_pt(fx, fy):
     return QPointF(w.view.mapFromScene(QPointF(fx * W, fy * H)))
-real_dur = w.info.duration; w.info.duration = 40.0          # 10-секундне тестове відео: щоб момент був поза хвостом
-# профіль востаннє використано так: (0.3, 0.2), розмір 0.45, fade_in 0.4, Pause
-prof.auto_mode = PAUSE_ = "pause"; prof.last_used = dict(cx=0.3, cy=0.2, scale=0.45, fade_in=0.4)
-w.selected_id = None; w.refresh_all()
+real_dur = w.info.duration; w.info.duration = 40.0          # 10-секундне тестове відео: щоб місце було поза хвостом
+# налаштування діалогу «Додати на відео» цього профілю + позиція з останнього використання
+prof.auto_mode = "pause"; prof.default_duration = 3.0; prof.auto_start = 2.0; prof.auto_gap_min = prof.auto_gap_max = 5.0
+prof.auto_smart_pause = False; prof.auto_replace = True
+prof.last_used = dict(cx=0.3, cy=0.2, scale=0.45, fade_in=0.4)
+w.selected_id = None; w.project.placements = []; w.refresh_all()
 w.seek(3.0, throttle=False); app.processEvents()
-n0, u0 = len(w.project.placements), len(w._undo_stack)
+u0 = len(w._undo_stack)
 de = QDragEnterEvent(view_pt(0.8, 0.8).toPoint(), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dragEnterEvent(de); assert de.isAccepted() and w.drop_overlay.isVisible() and w.drop_overlay._banner is not None, "підсвітка скидання плашки"
 box = w.drop_overlay._banner[0]; exp_c = view_pt(0.3, 0.2)
 assert abs(box.center().x() - exp_c.x()) < 3 and abs(box.center().y() - exp_c.y()) < 3, "рамка — там, де плашка була востаннє"
 dr = QDropEvent(view_pt(0.8, 0.8), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
-assert not w.drop_overlay.isVisible()
-assert len(w.project.placements) == n0 + 1 and len(w._undo_stack) == u0 + 1
-new = w.project.placements[-1]; r = new.resolved(prof); print("dropped at", new.start, r["cx"], r["cy"], r["scale"], new.duration, new.mode)
-assert new.profile_id == prof.id and abs(new.start - round(w.cur_time(), 2)) < 0.05 and w.selected_id == new.id
+assert not w.drop_overlay.isVisible() and len(w._undo_stack) == u0 + 1, "уся розстановка — один крок Ctrl+Z"
+nodid = lambda pls: [{k: v for k, v in x.__dict__.items() if k != "id"} for x in pls]
+dropped = nodid(w.project.placements)
+print("drop fill:", [(x["start"], x["duration"], x["mode"]) for x in dropped])
+assert [x["start"] for x in dropped] == [2.0, 7.0, 12.0, 17.0, 22.0] and all(x["mode"] == "pause" for x in dropped)
+r = w.project.placements[0].resolved(prof)
 assert (r["cx"], r["cy"], r["scale"], r["fade_in"]) == (0.3, 0.2, 0.45, 0.4), "позиція, розмір, ефекти — з останнього використання"
-assert abs(new.duration - w._banner_max_dur(prof)) < 1e-6 and new.mode == "pause", "на всю довжину кліпу плашки"
-# скидання Pause в останні 15 с відео — відмова з повідомленням
-w.info.duration = real_dur; w.seek(real_dur - 1.0, throttle=False); app.processEvents()
-n1 = len(w.project.placements)
-dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-w.view.dropEvent(dr); app.processEvents()
+# той самий результат, що діалог → «На всю довжину відео» (той самий код)
+w.project.placements = []; w.refresh_all()
+import ui.dialogs.autofill as AF
+_orig_exec = AF.AutoFillDialog.exec
+AF.AutoFillDialog.exec = lambda self_: (self_._done("full"), True)[1]
+w.current_profile_id = prof.id; w.add_placement(); app.processEvents()
+AF.AutoFillDialog.exec = _orig_exec
+assert nodid(w.project.placements) == dropped, "перетягування = діалог «На всю довжину відео»"
+# «Замінити попередні появи» увімкнено — старі появи профілю замінюються; вимкнено — додаються
+before = len(w.project.placements)
+w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+assert len(w.project.placements) == before, "replace: не дублює"
+prof.auto_replace = False
+w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+assert len(w.project.placements) == 2 * before, "без replace — додаються"
+prof.auto_replace = True
+# подвійний клік по картці — те саме
+w.project.placements = []; w.refresh_all()
+plw.itemDoubleClicked.emit(card); app.processEvents()
+assert nodid(w.project.placements) == dropped, "подвійний клік = перетягування"
+# коротке відео: Pause нікуди не вміщається — відмова з повідомленням
+w.info.duration = real_dur; w.project.placements = []; w.refresh_all()
+w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
 print("tail drop:", w.statusBar().currentMessage().encode("unicode_escape")[:60])
-assert len(w.project.placements) == n1 and "не додано" in w.statusBar().currentMessage(), "скидання в хвості відхилено"
-# профіль запам'ятовує, як появу змінили: перемістили, змінили тривалість і режим
+assert w.project.placements == [] and "не додано" in w.statusBar().currentMessage(), "Pause у хвості — відмова"
+# профіль запам'ятовує, як появу змінили
+w.info.duration = 40.0; w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+new = w.project.placements[0]
 new.cx, new.cy, new.scale = 0.6, 0.7, 0.35; w.selected_id = new.id; w.mark_dirty()
 assert prof.last_used["cx"] == 0.6 and prof.last_used["cy"] == 0.7 and prof.last_used["scale"] == 0.35
-w.info.duration = 40.0; w.seek(3.0, throttle=False); app.processEvents()
 w.selected_id = None
-dr = QDropEvent(view_pt(0.1, 0.1), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-w.view.dropEvent(dr); app.processEvents(); nxt = w.project.placements[-1]; r2 = nxt.resolved(prof)
-assert nxt is not new and (r2["cx"], r2["cy"], r2["scale"]) == (0.6, 0.7, 0.35), "наступна поява — там, де була попередня"
+w.view.dropEvent(QDropEvent(view_pt(0.1, 0.1), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+r2 = w.project.placements[-1].resolved(prof)
+assert (r2["cx"], r2["cy"], r2["scale"]) == (0.6, 0.7, 0.35), "наступні появи — там, де була попередня"
 w.info.duration = real_dur
-w.project.placements = [x for x in w.project.placements if x not in (new, nxt)]; w.selected_id = None; w.refresh_all()
+w.project.placements = [pl]; w.selected_id = None; w.refresh_all()
 prof.last_used = {}; prof.auto_mode = "pause"
-print("[OK] left-drag banner card onto preview: last-used position/size, full clip length, tail guard, profile remembers")
+print("[OK] drag / double-click = «На всю довжину відео» with the dialog's saved settings; replace; one undo; tail guard")
 # --- захисний хвіст 15 с — лише для Pause; Overlay — будь-де, якщо доіграє до кінця відео
 from core.models import PAUSE
 D_ = w.info.duration                                   # 10-секундне тестове відео: усе — у хвості Pause
@@ -240,14 +262,14 @@ QTest.mousePress(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, 
 QTest.mouseMove(tl, QPoint(x[0] + int(tl.pps * 30), x[1]))
 QTest.mouseRelease(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, QPoint(x[0] + int(tl.pps * 30), x[1]))
 print("timeline overlay end", pl.start + pl.duration, "video", D_); assert pl.start + pl.duration <= D_ + 1e-6
-# Overlay перетягуванням з бібліотеки біля кінця: зсувається, а не відхиляється
-prof.auto_mode = OVERLAY; w.seek(D_ - 0.5, throttle=False); app.processEvents()
+# Overlay перетягуванням на 10-секундне відео (хвіст Pause тут — усе відео): ставиться, доки доіграє до кінця
+prof.auto_mode = OVERLAY; prof.auto_replace = False; prof.default_duration = 3.0
 n2 = len(w.project.placements)
-dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
-ov = w.project.placements[-1]; print("overlay drop near end", ov.start, ov.duration, ov.mode)
-assert len(w.project.placements) == n2 + 1 and ov.mode == OVERLAY and abs(ov.start + ov.duration - D_) < 0.02
-w.project.placements.remove(ov); prof.auto_mode = PAUSE; w.refresh_all()
+ovs = list(w.project.placements[n2:]); print("overlay drop", [(x.start, x.duration, x.mode) for x in ovs])
+assert ovs and all(x.mode == OVERLAY and x.start + x.duration <= D_ + 1e-6 and x.duration == 3.0 for x in ovs)
+w.project.placements = w.project.placements[:n2]; prof.auto_mode = PAUSE; prof.auto_replace = True; w.refresh_all()
 print("[OK] tail guard 15 s for Pause only; Overlay anywhere if it plays to the end")
 # --- тривалість ≤ довжини плашки: автовиправлення, пресети, «Макс», повзунок, нова плашка = уся довжина
 BAN8 = os.path.join(TMP, "ban8.mp4")
@@ -258,10 +280,11 @@ assert abs(p8.default_duration - 8.1) < 0.05, "нова відеоплашка: 
 pl8 = Placement(profile_id=p8.id, start=2.0, duration=3.0, mode=OVERLAY)
 w.project.placements.append(pl8); w.selected_id = pl8.id; w.refresh_all(); app.processEvents()
 df = w.dur_field; mx = df.max_len; assert mx is not None and abs(mx - 8.1) < 0.05, mx
+_msgs = []; w.statusBar().messageChanged.connect(_msgs.append)   # фонові повідомлення (проксі, мініатюри) можуть перебити
 df.spin.setFocus(); df.spin.selectAll(); QTest.keyClicks(df.spin, "9"); QTest.keyClick(df.spin, Qt.Key.Key_Return)
 app.processEvents(); print("typed 9 ->", df.value(), pl8.duration, "|", w.statusBar().currentMessage())
 assert abs(df.value() - mx) < 1e-6 and abs(pl8.duration - mx) < 1e-6, "9 с виправлено на довжину плашки"
-assert "обмежено довжиною плашки" in w.statusBar().currentMessage()
+assert any("обмежено довжиною плашки" in m_ for m_ in _msgs)
 b6 = dict(df.presets)[6.0]; b6.click(); assert abs(pl8.duration - 6.0) < 1e-6
 over = [b for v, b in df.presets if v > mx]
 assert not over or all(not b.isEnabled() for b in over)
@@ -277,7 +300,9 @@ assert grey == [5.0, 6.0, 8.0] and "Довше за плашку" in df.presets[
 df.set_max(None); assert not df.b_max.isVisibleTo(df) and not df.slider.isVisibleTo(df), "зображення: без «Макс» і повзунка"
 w.refresh_all()
 print("[OK] duration clamp: 9 -> max, presets, Max, slider, new banner default")
+p8.auto_smart_pause, p8.auto_snap_radius, p8.auto_replace = False, 2.5, False
 dlg = D.AutoFillDialog(w, p8, 60.0, OVERLAY); dlg.show(); app.processEvents()
+assert not dlg.smart_pause.isChecked() and dlg.snap_rad.value() == 2.5 and not dlg.replace.isChecked(), "діалог — із збережених налаштувань"
 ds = dlg.dur_field.spin; ds.setFocus(); ds.selectAll(); QTest.keyClicks(ds, "9"); QTest.keyClick(ds, Qt.Key.Key_Tab)
 app.processEvents(); print("autofill typed 9 ->", ds.value(), "|", dlg.lbl_dur_hint.text())
 assert abs(ds.value() - 8.1) < 0.05 and "обмежено" in dlg.lbl_dur_hint.text()

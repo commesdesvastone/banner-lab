@@ -37,6 +37,9 @@ class BannerProfile:
     auto_gap_min: float = 10.0   # мін. пауза між плашками (с)
     auto_gap_max: float = 15.0   # макс. пауза між плашками (с)
     auto_mode: str = PAUSE       # режим автозаповнення для профілю
+    auto_smart_pause: bool = True    # діалог «Додати на відео»: розумна пауза (у проміжки мовлення)
+    auto_snap_radius: float = 1.5    # ± с для розумної паузи
+    auto_replace: bool = True        # замінити попередні появи цього профілю
     pos_presets: list = field(default_factory=list)  # власні пресети позицій [[cx, cy, scale?], ...]
     trim_start: float = 0.0      # обрізати початок плашки (с)
     trim_end: float = 0.0        # обрізати кінець плашки (с)

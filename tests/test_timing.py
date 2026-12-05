@@ -165,6 +165,7 @@ def test_profile_remembers_last_use():
     old = {k: v for k, v in BannerProfile(name="Old").to_dict().items() if k != "last_used"}
     p = BannerProfile.from_dict(old)
     assert p.last_used == {}
+    assert (p.auto_smart_pause, p.auto_snap_radius, p.auto_replace) == (True, 1.5, True), "старі профілі — типові налаштування діалогу"
     pl0 = placement_from_profile(p, 1.0, 3.0)
     assert (pl0.cx, pl0.cy, pl0.scale, pl0.mode) == (None, None, None, p.auto_mode), "без пам'яті — значення профілю"
     # поява змінена — профіль пам'ятає позицію, розмір, ефекти, режим і тривалість
