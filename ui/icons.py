@@ -177,7 +177,7 @@ def ico_arrow_right(color: str = "#ff5c85") -> QIcon:
     return QIcon(pm)
 
 
-def ico_fullscreen(exit_: bool = False, color: str = "#ffffff") -> QIcon:
+def ico_fullscreen(exit_: bool = False, color: str = "#b9b4c6") -> QIcon:
     """Дві діагональні стрілки: назовні — «на весь екран», всередину — «вийти»."""
     pm, p = _canvas(32)
     pen = QPen(QColor(color), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)

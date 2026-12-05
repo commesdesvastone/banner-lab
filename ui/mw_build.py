@@ -217,14 +217,11 @@ class BuildMixin:
         # Повноекранне прев'ю — та сама сцена й ті самі шари плашок: перетягування, кути-ресайз, Safe-zone
         # кнопка-значок у правому верхньому куті кадру (як у макеті)
         self.btn_fullscreen = QToolButton(); self.btn_fullscreen.setObjectName("fs_corner")
-        self.btn_fullscreen.setCheckable(True); self.btn_fullscreen.setFixedSize(36, 36)
-        self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setIconSize(QSize(20, 20))
+        self.btn_fullscreen.setCheckable(True); self.btn_fullscreen.setFixedSize(54, 54)   # стиль — theme.py (#fs_corner, як «tool»)
+        self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setIconSize(QSize(30, 30))
         self.btn_fullscreen.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fullscreen.setAccessibleName("На весь екран")
         self.btn_fullscreen.setToolTip("На весь екран (F)")
-        self.btn_fullscreen.setStyleSheet(
-            "QToolButton#fs_corner { background:rgba(201,160,72,0.92); border:0; border-radius:9px; }"
-            "QToolButton#fs_corner:hover { background:rgba(222,180,88,1.0); }")
         self.btn_fullscreen.toggled.connect(self.set_preview_fullscreen)
         QShortcut(QKeySequence(Qt.Key.Key_F), self, activated=self.btn_fullscreen.toggle)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=lambda: self.btn_fullscreen.setChecked(False))
