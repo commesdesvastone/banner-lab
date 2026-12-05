@@ -128,13 +128,13 @@ class InspectorMixin:
 
             self.g_place.setEnabled(bool(pl) or bool(prof)); self.g_fx.setEnabled(bool(pl) or bool(prof))
             self.c_mode.setEnabled(bool(pl) or bool(prof))
-            for wd in (self.c_prof, self.s_start, self.s_dur, self.k_audio): wd.setEnabled(bool(pl))
+            for wd in (self.c_prof, self.s_start, self.s_dur, self.dur_field, self.k_audio): wd.setEnabled(bool(pl))
             self.c_scope.setEnabled(bool(pl))
             self.b_edit_ban.setEnabled(bool(prof))
             if pl:
                 self.c_mode.setCurrentIndex(0 if pl.mode == PAUSE else 1); self.c_prof.setCurrentIndex(max(0, self.c_prof.findData(pl.profile_id)))
-                max_d = self._banner_max_dur(prof)       # довжина кліпу плашки: без зациклення
-                self.s_dur.setMaximum(max_d if max_d is not None else 36000.0)
+                max_d = self._banner_max_dur(self.profile_of(pl.profile_id))   # довжина кліпу саме цієї плашки: без зациклення
+                self.dur_field.set_max(max_d)            # межа поля, сірі пресети, «Макс», повзунок
                 if max_d is not None and pl.duration > max_d:
                     pl.duration = max_d
                 self.s_start.setValue(pl.start); self.s_dur.setValue(pl.duration); self.k_audio.setChecked(pl.plays_audio)

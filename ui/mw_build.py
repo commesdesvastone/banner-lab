@@ -352,8 +352,12 @@ class BuildMixin:
         f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft); f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.c_mode = QComboBox(); self.c_mode.addItem("A · Pause Banner", PAUSE); self.c_mode.addItem("B · Overlay Banner", OVERLAY)
         self.c_prof = QComboBox()
-        from .common import TimeSpin, segmented
-        self.s_start, self.s_dur = TimeSpin(0, 36000, 0.1), spin(0.1, 36000, 0.5, 2, " с")
+        from .common import DurationField, TimeSpin, segmented
+        self.s_start = TimeSpin(0, 36000, 0.1)
+        # Довжина появи ≤ довжини кліпу плашки: поле + пресети + «Макс» + повзунок (core.timing.clip_play_length)
+        self.dur_field = DurationField(5.0, decimals=2, embed_spin=False,
+                                       hint_cb=lambda m: self.statusBar().showMessage(m, 4000))
+        self.s_dur = self.dur_field.spin
         # Режим — два перемикачі замість списку (список лишається прихованим джерелом значення)
         self.seg_mode, self._set_seg_mode = segmented([("Pause", 0), ("Overlay", 1)],
                                                       lambda i: self.c_mode.setCurrentIndex(i), obj="segbig")
@@ -386,6 +390,7 @@ class BuildMixin:
         times = QWidget(); self._times_w = times; tg = QGridLayout(times); tg.setContentsMargins(0, 0, 0, 0); tg.setHorizontalSpacing(8); tg.setVerticalSpacing(2)
         l1 = QLabel("Старт"); l1.setObjectName("dim"); l2 = QLabel("Довжина"); l2.setObjectName("dim")
         tg.addWidget(l1, 0, 0); tg.addWidget(l2, 0, 1); tg.addWidget(self.s_start, 1, 0); tg.addWidget(self.s_dur, 1, 1)
+        tg.addWidget(self.dur_field, 2, 0, 1, 2)
 
         f.addRow(self.seg_mode)
         f.addRow("Профіль:", self.c_prof); self._form_place = f

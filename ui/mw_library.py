@@ -154,6 +154,11 @@ class LibraryMixin:
         last = None
         for path in files:
             last = self.library.add_profile(path, Path(path).stem)
+            # нова відеоплашка: тривалість появи за замовчуванням = уся її довжина (зображення — як раніше)
+            m = self._banner_max_dur(last)
+            if m is not None and m > 0:
+                last.default_duration = max(0.2, round(m, 2))
+                self.library.save()
         if last:
             self.current_profile_id = last.id; self.selected_id = None
             self._save_state(); self.refresh_profiles(); self.refresh_all()

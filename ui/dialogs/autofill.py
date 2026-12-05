@@ -43,7 +43,12 @@ class AutoFillDialog(QDialog):
         self.clip_len = clip_len                       # None — без обмеження (зображення / невідомо)
         max_ban_dur = clip_len if clip_len is not None else 600.0
         self._max_ban_dur = max_ban_dur
-        self.dur = sp(min(profile.default_duration, max_ban_dur), 0.2, max_ban_dur)
+        from ..common import DurationField
+        self.lbl_dur_hint = QLabel(""); self.lbl_dur_hint.setObjectName("dim"); self.lbl_dur_hint.hide()
+        self.dur_field = DurationField(profile.default_duration, hint_cb=self._dur_hint)
+        self.dur_field.set_max(clip_len)
+        self.dur_field.setValue(min(profile.default_duration, max_ban_dur))
+        self.dur = self.dur_field.spin
         self.start = sp(getattr(profile, "auto_start", 5.0), 0.0, max(0.0, video_duration))
         self.gap = sp(getattr(profile, "auto_gap_min", 10.0), 0.5, 3600.0)
 
@@ -52,15 +57,13 @@ class AutoFillDialog(QDialog):
             h.addWidget(spinbox, 1)
             for v in vals:
                 b = QPushButton(f"{v}с"); b.setObjectName("ghost"); b.setFixedWidth(36)
-                if spinbox is self.dur and float(v) > self._max_ban_dur + 1e-6:
-                    b.setEnabled(False)
-                    b.setToolTip(f"Довжина файлу плашки: {self._max_ban_dur:.1f} с")
                 b.clicked.connect(lambda _=False, val=v, sb=spinbox: sb.setValue(float(val)))
                 h.addWidget(b)
             return box
 
         from PySide6.QtWidgets import QWidget
-        f.addRow(f"Тривалість (макс. {max_ban_dur:.1f} с):", chip_row(self.dur, (3, 5, 6, 8)))
+        f.addRow(f"Тривалість (макс. {max_ban_dur:.1f} с):" if clip_len is not None else "Тривалість, с:", self.dur_field)
+        f.addRow("", self.lbl_dur_hint)
         f.addRow("Пауза між плашками, с:", chip_row(self.gap, (8, 10, 15, 20)))
         f.addRow("Перша поява з, с:", chip_row(self.start, (0, 3, 5, 10)))
         self.smart_pause = QCheckBox("Розумна пауза (потрапляння в проміжки мовлення)")
@@ -91,6 +94,9 @@ class AutoFillDialog(QDialog):
         b_can.clicked.connect(self.reject)
         btns.addWidget(b_full, 1); btns.addWidget(b_one); btns.addWidget(b_can)
         lay.addLayout(btns)
+
+    def _dur_hint(self, msg: str):
+        self.lbl_dur_hint.setText(msg); self.lbl_dur_hint.show()
 
     def _done(self, act: str):
         self.action = act

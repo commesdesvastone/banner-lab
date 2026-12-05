@@ -130,4 +130,39 @@ print("[OK] fullscreen preview edits the same banner (drawn once), Safe-zone, ex
 # --- ручне додавання в останні 12 с відео — відмова
 assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
 print("[OK] manual placement refused inside the tail guard")
+# --- тривалість ≤ довжини плашки: автовиправлення, пресети, «Макс», повзунок, нова плашка = уся довжина
+BAN8 = os.path.join(TMP, "ban8.mp4")
+subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=320x180:r=30:d=8.1", BAN8], check=True)
+w.add_profiles_from_paths([BAN8]); app.processEvents()
+p8 = w.cur_profile(); print("new banner default duration", p8.default_duration)
+assert abs(p8.default_duration - 8.1) < 0.05, "нова відеоплашка: за замовчуванням уся її довжина"
+pl8 = Placement(profile_id=p8.id, start=2.0, duration=3.0, mode=OVERLAY)
+w.project.placements.append(pl8); w.selected_id = pl8.id; w.refresh_all(); app.processEvents()
+df = w.dur_field; mx = df.max_len; assert mx is not None and abs(mx - 8.1) < 0.05, mx
+df.spin.setFocus(); df.spin.selectAll(); QTest.keyClicks(df.spin, "9"); QTest.keyClick(df.spin, Qt.Key.Key_Return)
+app.processEvents(); print("typed 9 ->", df.value(), pl8.duration, "|", w.statusBar().currentMessage())
+assert abs(df.value() - mx) < 1e-6 and abs(pl8.duration - mx) < 1e-6, "9 с виправлено на довжину плашки"
+assert "обмежено довжиною плашки" in w.statusBar().currentMessage()
+b6 = dict(df.presets)[6.0]; b6.click(); assert abs(pl8.duration - 6.0) < 1e-6
+over = [b for v, b in df.presets if v > mx]
+assert not over or all(not b.isEnabled() for b in over)
+df.set_value_clamped(12.0); assert abs(pl8.duration - mx) < 1e-6, "програмний пресет понад максимум обрізається"
+df.slider.setValue(40); app.processEvents(); assert abs(pl8.duration - 4.0) < 1e-6, "повзунок → поле"
+df.spin.setValue(5.5); assert df.slider.value() == 55, "поле → повзунок"
+assert df.b_max.isVisibleTo(df) and df.slider.isVisibleTo(df)
+df.b_max.click(); assert abs(pl8.duration - mx) < 1e-6, "«Макс» = уся довжина плашки"
+# 3-секундна плашка: пресети 5/6/8 сірі з підказкою
+w.selected_id = pl.id; w.refresh_all(); app.processEvents()
+grey = [v for v, b in df.presets if not b.isEnabled()]; print("disabled presets for 3 s banner", grey, df.max_len, w.selected_id == pl.id, pl in w.project.placements)
+assert grey == [5.0, 6.0, 8.0] and "Довше за плашку" in df.presets[-1][1].toolTip()
+df.set_max(None); assert not df.b_max.isVisibleTo(df) and not df.slider.isVisibleTo(df), "зображення: без «Макс» і повзунка"
+w.refresh_all()
+print("[OK] duration clamp: 9 -> max, presets, Max, slider, new banner default")
+dlg = D.AutoFillDialog(w, p8, 60.0, OVERLAY); dlg.show(); app.processEvents()
+ds = dlg.dur_field.spin; ds.setFocus(); ds.selectAll(); QTest.keyClicks(ds, "9"); QTest.keyClick(ds, Qt.Key.Key_Tab)
+app.processEvents(); print("autofill typed 9 ->", ds.value(), "|", dlg.lbl_dur_hint.text())
+assert abs(ds.value() - 8.1) < 0.05 and "обмежено" in dlg.lbl_dur_hint.text()
+assert dlg.dur_field.b_max.isVisibleTo(dlg.dur_field) and dict(dlg.dur_field.presets)[8.0].isEnabled()
+dlg.reject()
+print("[OK] autofill duration field clamps too")
 os._exit(0)

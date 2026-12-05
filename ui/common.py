@@ -1,7 +1,7 @@
 """Спільне для модулів головного вікна: константи, дрібні хелпери, віджети."""
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QPen, QPainter
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPen, QPainter, QValidator
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox)
 
 
@@ -26,6 +26,54 @@ def parse_time(text: str):
 
 def spin(lo, hi, step=1.0, dec=2, suffix=""):
     s = QDoubleSpinBox(); s.setRange(lo, hi); s.setSingleStep(step); s.setDecimals(dec); s.setSuffix(suffix); return s
+
+
+class ClampSpin(QDoubleSpinBox):
+    """Числове поле, яке не відкидає занадто велике значення, а виправляє його на максимум.
+    Плашка 8.1 с, користувач вводить 9 → після Enter / виходу з поля стоїть 8.1 і летить сигнал `clamped`."""
+    clamped = Signal(float)          # новий (максимальний) рівень після виправлення
+
+    def __init__(self, lo=0.0, hi=36000.0, step=0.5, dec=2, suffix=""):
+        super().__init__()
+        self.setRange(lo, hi); self.setSingleStep(step); self.setDecimals(dec); self.setSuffix(suffix)
+        self._over: float | None = None
+        self.editingFinished.connect(self._finish)
+
+    def _parse(self, text: str) -> float | None:
+        t = text
+        if self.suffix() and t.endswith(self.suffix()):
+            t = t[: -len(self.suffix())]
+        t = t.strip().replace(" ", "")
+        v, ok = self.locale().toDouble(t)
+        if not ok:
+            try: v, ok = float(t.replace(",", ".")), True
+            except ValueError: return None
+        return v
+
+    def validate(self, text, pos):
+        res = super().validate(text, pos)
+        state = res[0] if isinstance(res, tuple) else res
+        if state != QValidator.State.Acceptable:
+            v = self._parse(text)
+            if v is not None and v > self.maximum():
+                self._over = v
+                return (QValidator.State.Acceptable, text, pos)
+        return res
+
+    def valueFromText(self, text):
+        v = self._parse(text)
+        if v is None:
+            return super().valueFromText(text)
+        if v > self.maximum():
+            self._over = v
+            return self.maximum()
+        return v
+
+    def _finish(self):
+        if self._over is not None:
+            self._over = None
+            self.setValue(self.maximum())       # оновити текст у полі
+            self.clamped.emit(self.maximum())
 
 
 class ProfileListWidget(QListWidget):
@@ -182,3 +230,82 @@ def segmented(options, on_pick, obj="seg"):
         for b, val in btns:
             b.setChecked(val == v)
     return w, set_value
+
+
+class DurationField(QWidget):
+    """Тривалість появи з обмеженням довжиною кліпу плашки (плашка не зациклюється):
+    поле (завеликі значення виправляються на максимум), пресети, «Макс» і повзунок.
+    set_max(None) — зображення / невідома довжина: без обмеження, «Макс» і повзунок сховані."""
+    SLIDER_MIN = 1.0
+
+    def __init__(self, value: float = 5.0, presets=(3, 5, 6, 8), decimals: int = 1, suffix: str = " с",
+                 hint_cb=None, embed_spin: bool = True):
+        super().__init__()
+        from PySide6.QtWidgets import QSlider, QVBoxLayout
+        self.hint_cb = hint_cb                 # куди показати підказку (рядок стану тощо)
+        self.max_len: float | None = None
+        v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(4)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(4)
+        self.spin = ClampSpin(0.2, 36000.0, 0.5, decimals, suffix); self.spin.setValue(value)
+        if embed_spin:                         # інакше поле ставить сам виклик (напр. у сітку інспектора)
+            row.addWidget(self.spin, 1)
+        else:
+            row.addStretch(1)
+        self.presets: list[tuple[float, QPushButton]] = []
+        for p in presets:
+            b = QPushButton(f"{p:g}с"); b.setObjectName("ghost"); b.setFixedWidth(36)
+            b.clicked.connect(lambda _=False, val=float(p): self.set_value_clamped(val))
+            row.addWidget(b); self.presets.append((float(p), b))
+        self.b_max = QPushButton("Макс"); self.b_max.setObjectName("ghost")
+        self.b_max.setToolTip("Уся довжина плашки")
+        self.b_max.clicked.connect(lambda: self.set_value_clamped(self.max_len or self.spin.value()))
+        row.addWidget(self.b_max)
+        v.addLayout(row)
+        self.slider = QSlider(Qt.Orientation.Horizontal); self.slider.setSingleStep(1); self.slider.setPageStep(10)
+        self.slider.setToolTip("Тривалість появи: від 1 с до довжини плашки (крок 0,1 с)")
+        v.addWidget(self.slider)
+        self.slider.valueChanged.connect(lambda i: self.spin.setValue(i / 10.0) if not self._sync else None)
+        self.spin.valueChanged.connect(self._to_slider)
+        self.spin.clamped.connect(lambda m: self._hint(f"Тривалість обмежено довжиною плашки: {m:g} с"))
+        self._sync = False
+        self.set_max(None)
+
+    def _hint(self, msg: str):
+        self.setToolTip(msg)
+        if self.hint_cb:
+            self.hint_cb(msg)
+
+    def _to_slider(self, val: float):
+        self._sync = True
+        self.slider.setValue(int(round(val * 10)))
+        self._sync = False
+
+    def value(self) -> float:
+        return self.spin.value()
+
+    def setValue(self, v: float):
+        self.spin.setValue(v)
+
+    def set_value_clamped(self, v: float):
+        if self.max_len is not None and v > self.max_len + 1e-6:
+            v = self.max_len
+            self._hint(f"Тривалість обмежено довжиною плашки: {v:g} с")
+        self.spin.setValue(v)
+
+    def set_max(self, max_len: float | None):
+        """Найбільша тривалість = довжина кліпу (core.timing.clip_play_length) або None."""
+        self.max_len = max_len
+        has = max_len is not None
+        self.spin.setMaximum(max_len if has else 36000.0)
+        for val, b in self.presets:
+            over = has and val > max_len + 1e-6     # type: ignore[operator]
+            b.setEnabled(not over)
+            b.setToolTip(f"Довше за плашку (макс. {max_len:g} с)" if over else f"{val:g} с")
+        self.b_max.setVisible(has)
+        self.slider.setVisible(has)
+        if has:
+            self.b_max.setToolTip(f"Уся довжина плашки: {max_len:g} с")
+            self.slider.blockSignals(True)
+            self.slider.setRange(int(round(min(self.SLIDER_MIN, max_len) * 10)), int(round(max_len * 10)))  # type: ignore[operator]
+            self.slider.blockSignals(False)
+            self._to_slider(self.spin.value())
