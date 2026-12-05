@@ -44,7 +44,7 @@ _cs.save_ui_state = lambda *a, **k: None
 from ui.main_window import MainWindow
 w = MainWindow()
 w.toggle_compact(True); w.toggle_compact(False)
-w._refresh_queue_ui(); w.refresh_profiles(); w.refresh_all(); w._adapt_header(); w._sync_pos_cells()
+w._refresh_queue_ui(); w.refresh_profiles(); w.refresh_all(); w._adapt_header()
 w._update_pause_badge(); w.jump_placement(1); w._autosave(); w._offer_recovery()
 from ui.export_dialog import ExportDialog
 d = ExportDialog(w, ["/tmp/a.mp4", "/tmp/b.mp4"], {}, {}, [], ui_state={})

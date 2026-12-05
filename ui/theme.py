@@ -33,6 +33,7 @@ QPushButton, QToolButton {
 }
 QPushButton:hover, QToolButton:hover { background:#242030; border-color:#423852; }
 QPushButton:pressed { background:#15131c; }
+QPushButton#small { padding:4px 10px; border-radius:7px; font-weight:600; color:#d6d3e0; }
 QPushButton:disabled, QToolButton:disabled { color:#544f63; background:#14121a; border-color:#1f1b28; }
 
 QPushButton#ghost { background:transparent; border:1px solid transparent; color:#b8b3c7; padding:5px 9px; border-radius:8px; }

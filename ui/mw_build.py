@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
 from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
-from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_info, ico_fullscreen
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_fullscreen
 from .common import spin, ProfileListWidget, QueueListWidget, VideoDropOverlay
 
 
@@ -348,15 +348,14 @@ class BuildMixin:
     def build_inspector(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 4, 6, 4); v.setSpacing(6)
 
-        self.param_info_box = QFrame()
-        self.param_info_box.setStyleSheet("QFrame { background:#17151e; border:0; border-radius:8px; }")
-        pil = QHBoxLayout(self.param_info_box); pil.setContentsMargins(9, 7, 9, 7); pil.setSpacing(8)
-        pil_ico = QLabel(); pil_ico.setPixmap(ico_info("#ff5c85").pixmap(18, 18)); pil_ico.setFixedSize(18, 18)
-        self.lbl_param_info = QLabel("Натисніть <b style='color:#ff5c85;'>Додати →</b> на профілі, щоб додати плашку.")
+        # Заголовок: що саме редагує панель — завжди вибір на таймлайні (одна поява або кілька)
+        self.insp_head = QWidget(); hv = QVBoxLayout(self.insp_head); hv.setContentsMargins(4, 2, 4, 2); hv.setSpacing(1)
+        self.lbl_param_info = QLabel("Виберіть плашку на таймлайні")      # «ПРОФІЛЬ · поява N з M»
         self.lbl_param_info.setWordWrap(True)
-        self.lbl_param_info.setStyleSheet("color:#d6d3e0; font-size:12px; border:0; background:transparent;")
-        pil.addWidget(pil_ico, 0, Qt.AlignmentFlag.AlignTop); pil.addWidget(self.lbl_param_info, 1)
-        v.addWidget(self.param_info_box)
+        self.lbl_param_info.setStyleSheet("font-size:15px; font-weight:800; color:#ffffff; background:transparent;")
+        self.lbl_sel_sub = QLabel(""); self.lbl_sel_sub.setObjectName("dim"); self.lbl_sel_sub.setWordWrap(True)
+        hv.addWidget(self.lbl_param_info); hv.addWidget(self.lbl_sel_sub)
+        v.addWidget(self.insp_head)
 
         self.g_place = QWidget(); f = QFormLayout(self.g_place); f.setContentsMargins(0, 0, 0, 0); f.setSpacing(5)
         f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft); f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
@@ -375,27 +374,18 @@ class BuildMixin:
         self.c_mode.currentIndexChanged.connect(lambda i: self._set_seg_mode(i))
         self._set_seg_mode(0)
         self.k_audio = QCheckBox("Звук банера")
-        self.s_x, self.s_y = spin(0, 100, 1, 1, " %"), spin(0, 100, 1, 1, " %")
-        self.s_scale = spin(2, 300, 1, 1, " %")
-        self.s_rot = spin(-180, 180, 1, 1, "°")
+        self.s_rot = spin(-180, 180, 1, 1, "°"); self.s_rot.setToolTip("Поворот плашки")      # вкладка «Ефекти»
 
-        # Позиція: міні-сітка 3×3 (клік — поставити в цю точку) + точні X / Y
-        grid_w = QWidget(); gl = QGridLayout(grid_w); gl.setContentsMargins(0, 0, 0, 0); gl.setSpacing(3)
-        self._pos_cells = []
-        for r_, cy in enumerate((0.15, 0.5, 0.85)):
-            for c_, cx in enumerate((0.15, 0.5, 0.85)):
-                cell = QPushButton(""); cell.setObjectName("cell"); cell.setFixedSize(20, 18); cell.setCheckable(True)
-                cell.setToolTip(f"X {cx * 100:.0f}% · Y {cy * 100:.0f}%")
-                cell.clicked.connect(lambda _=False, x=cx, y=cy: (self.s_x.setValue(x * 100), self.s_y.setValue(y * 100),
-                                                                 self._sync_pos_cells()))
-                gl.addWidget(cell, r_, c_); self._pos_cells.append((cell, cx, cy))
-        self.s_x.valueChanged.connect(lambda _: self._sync_pos_cells()); self.s_y.valueChanged.connect(lambda _: self._sync_pos_cells())
-        pos_row = QWidget(); ph = QHBoxLayout(pos_row); ph.setContentsMargins(0, 0, 0, 0); ph.setSpacing(8)
-        xy = QWidget(); xyl = QGridLayout(xy); xyl.setContentsMargins(0, 0, 0, 0); xyl.setSpacing(4)
-        xyl.addWidget(QLabel("X"), 0, 0); xyl.addWidget(self.s_x, 0, 1); xyl.addWidget(QLabel("Y"), 0, 2); xyl.addWidget(self.s_y, 0, 3)
-        xyl.addWidget(QLabel("⤢"), 1, 0); xyl.addWidget(self.s_scale, 1, 1); xyl.addWidget(QLabel("∠"), 1, 2); xyl.addWidget(self.s_rot, 1, 3)
-        ph.addWidget(grid_w, 0, Qt.AlignmentFlag.AlignTop); ph.addWidget(xy, 1)
-        self.s_scale.setToolTip("Розмір плашки (% ширини кадру)"); self.s_rot.setToolTip("Поворот")
+        # Позиція й розмір — лише перетягуванням на кадрі; тут дві дії для вибору
+        self.lbl_pos_hint = QLabel("Положення й розмір — тягніть плашку на кадрі (колесо миші — розмір).")
+        self.lbl_pos_hint.setObjectName("dim"); self.lbl_pos_hint.setWordWrap(True)
+        pos_row = QWidget(); self._pos_row = pos_row; ph = QHBoxLayout(pos_row); ph.setContentsMargins(0, 0, 0, 0); ph.setSpacing(6)
+        self.b_center = QPushButton("Центрувати"); self.b_center.setObjectName("small")
+        self.b_center.setToolTip("Поставити вибрані плашки в центр кадру (розмір не змінюється)")
+        self.b_reset_pos = QPushButton("Скинути позицію"); self.b_reset_pos.setObjectName("small")
+        self.b_reset_pos.setToolTip("Позиція й розмір — як збережено в профілі плашки")
+        self.b_center.clicked.connect(self.center_selection); self.b_reset_pos.clicked.connect(self.reset_selection_position)
+        ph.addWidget(self.b_center); ph.addWidget(self.b_reset_pos); ph.addStretch(1)
 
         times = QWidget(); self._times_w = times; tg = QGridLayout(times); tg.setContentsMargins(0, 0, 0, 0); tg.setHorizontalSpacing(8); tg.setVerticalSpacing(2)
         l1 = QLabel("Старт"); l1.setObjectName("dim"); l2 = QLabel("Довжина"); l2.setObjectName("dim")
@@ -403,10 +393,10 @@ class BuildMixin:
         tg.addWidget(self.dur_field, 2, 0, 1, 2)
 
         f.addRow(self.seg_mode)
-        f.addRow("Профіль:", self.c_prof); self._form_place = f
+        self.c_prof.setParent(self.g_place); self.c_prof.hide(); self._form_place = f   # профіль видно в заголовку
         f.addRow(times)
         f.addRow(self.k_audio)
-        lp = QLabel("ПОЗИЦІЯ"); lp.setObjectName("h"); f.addRow(lp)
+        f.addRow(self.lbl_pos_hint)
         f.addRow(pos_row)
 
         self.b_edit_ban = QPushButton("Обрізка та швидкість…"); self.b_edit_ban.setIcon(ico_trim())
@@ -414,6 +404,29 @@ class BuildMixin:
         self.b_edit_ban.setMinimumWidth(0)
         self.b_edit_ban.clicked.connect(self.open_banner_editor)
         f.addRow(self.b_edit_ban)
+
+        # Картка «так само всюди»: зміни вибраної появи → усі появи профілю (пачка) / лише це відео / скасувати
+        self.apply_card = QFrame(); self.apply_card.setObjectName("apply_card")
+        self.apply_card.setStyleSheet("QFrame#apply_card { background:#17151e; border:1px solid #262230; border-radius:10px; }")
+        ac = QVBoxLayout(self.apply_card); ac.setContentsMargins(10, 9, 10, 10); ac.setSpacing(6)
+        self.lbl_apply = QLabel("Зараз змінюється лише ця поява. Хочеш так само всюди?"); self.lbl_apply.setWordWrap(True)
+        self.lbl_apply.setStyleSheet("color:#d6d3e0; background:transparent; border:0;")
+        self.b_apply_all = QPushButton("Застосувати до всіх появ"); self.b_apply_all.setObjectName("primary")
+        self.b_apply_all.setToolTip("Позиція, розмір, режим, тривалість і ефекти цієї появи — для всіх появ цієї плашки "
+                                    "на всіх відео пачки; також стануть типовими для нових появ")
+        self.b_apply_video = QPushButton("Лише на цьому відео"); self.b_apply_video.setObjectName("ghost")
+        self.b_apply_video.setToolTip("Те саме, але лише для появ цієї плашки на поточному відео")
+        self.b_revert = QPushButton("Скасувати зміни"); self.b_revert.setObjectName("ghost")
+        self.b_revert.setToolTip("Повернути вибрані появи такими, якими вони були, коли ви їх вибрали")
+        self.b_apply_all.clicked.connect(lambda: self.apply_selection_to_profile(all_videos=True))
+        self.b_apply_video.clicked.connect(lambda: self.apply_selection_to_profile(all_videos=False))
+        self.b_revert.clicked.connect(self.revert_selection_changes)
+        # вузька панель: кнопки не розпирають інспектор (довга назва профілю скорочується в тексті кнопки)
+        for b in (self.b_apply_all, self.b_apply_video, self.b_revert):
+            b.setMinimumWidth(0); b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        ac.addWidget(self.lbl_apply); ac.addWidget(self.b_apply_all)
+        ac.addWidget(self.b_apply_video); ac.addWidget(self.b_revert)
+        f.addRow(self.apply_card)
         fp = f
         # --- вкладка «Ефекти» ---
         self.g_fx = QWidget(); f = QFormLayout(self.g_fx); f.setContentsMargins(0, 0, 0, 0); f.setSpacing(6)
@@ -454,12 +467,12 @@ class BuildMixin:
         self.s_bg_zoom.setToolTip("Амплітуда мікро-зуму під час Pause")
         f.addRow("Мікро-зум (Pause):", self._pair(self.k_bg_zoom, self.s_bg_zoom))
 
-        self.c_scope = QComboBox(); self.c_scope.addItem("Профіль (для всіх)", "profile"); self.c_scope.addItem("Лише ця поява", "placement")
+        lr = QLabel("ПОВОРОТ"); lr.setObjectName("h"); f.addRow(lr)
+        f.addRow("Поворот:", self.s_rot)
         self.s_fi, self.s_fo = spin(0, 10, 0.1, 2, " с"), spin(0, 10, 0.1, 2, " с")
         lf = QLabel("ПЛАВНІСТЬ"); lf.setObjectName("h"); f.addRow(lf)
         f.addRow("Fade In:", self.s_fi); f.addRow("Fade Out:", self.s_fo)
-        fp.insertRow(0, "Зміни для:", self.c_scope)
-        self.c_scope.currentIndexChanged.connect(lambda _: None if self._updating else self.refresh_inspector())
+        del fp
         self.lbl_key_h = QLabel("ХРОМАКЕЙ"); self.lbl_key_h.setObjectName("h")
         self.g_key = QWidget(); kv = QVBoxLayout(self.g_key); kv.setContentsMargins(0, 0, 0, 0); kv.setSpacing(5)
         head = QHBoxLayout(); self.k_key = QCheckBox("Увімкнути"); self.k_key.setStyleSheet("font-weight:600")
@@ -491,8 +504,7 @@ class BuildMixin:
         self.s_start.valueChanged.connect(lambda x: self.set_placement_attr("start", x)); self.s_dur.valueChanged.connect(lambda x: self.set_placement_attr("duration", x))
         self.k_audio.toggled.connect(lambda x: self.set_placement_attr("audio", x))
         self.s_fi.valueChanged.connect(lambda x: self.set_scoped("fade_in", x)); self.s_fo.valueChanged.connect(lambda x: self.set_scoped("fade_out", x))
-        self.s_x.valueChanged.connect(lambda x: self.set_scoped("cx", x / 100)); self.s_y.valueChanged.connect(lambda x: self.set_scoped("cy", x / 100))
-        self.s_scale.valueChanged.connect(lambda x: self.set_scoped("scale", x / 100)); self.s_rot.valueChanged.connect(lambda x: self.set_scoped("rotation", x))
+        self.s_rot.valueChanged.connect(lambda x: self.set_scoped("rotation", x))
         self.c_anim.currentIndexChanged.connect(lambda: self.set_scoped("anim_type", self.c_anim.currentData()))
         self.s_anim_dur.valueChanged.connect(lambda x: self.set_scoped("anim_dur", x))
         self.sl_dim.valueChanged.connect(lambda x: self.set_scoped("bg_dim", x))
@@ -506,16 +518,6 @@ class BuildMixin:
         self.sl_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x)); self.sb_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x))
 
         return w
-
-    def _sync_pos_cells(self):
-        """Підсвічує клітинку сітки 3×3, найближчу до поточної позиції."""
-        if not hasattr(self, "_pos_cells"):
-            return
-        x, y = self.s_x.value() / 100.0, self.s_y.value() / 100.0
-        best = min(self._pos_cells, key=lambda c: (c[1] - x) ** 2 + (c[2] - y) ** 2)
-        near = (best[1] - x) ** 2 + (best[2] - y) ** 2 < 0.004
-        for cell, _cx, _cy in self._pos_cells:
-            cell.setChecked(near and cell is best[0])
 
     @staticmethod
     def _pair(a, b):

@@ -1,16 +1,35 @@
 """Інспектор: зміна параметрів профілю/появи, хромакей, перетягування плашки.
 (Частина MainWindow; методи працюють з тим самим self.)"""
+import copy
+import os
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 
-from core.models import PAUSE, BannerProfile
+from core.models import PAUSE, REMEMBER_KEYS, BannerProfile, remember_use
 from core.timing import fit_before_tail, tail_guard
 from .common import GHOST
+from .timeline import fmt_time
+
+_POS_KEYS = ("cx", "cy", "scale")
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    """Українська множина: 1 поява, 2 появи, 5 появ."""
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def _set_inherit(pl, prof, key, value):
+    """Значення, що збігається з профілем, лишаємо успадкованим (None) — тоді його зачіпають зміни профілю."""
+    setattr(pl, key, None if value == getattr(prof, key, None) else value)
 
 
 class InspectorMixin:
     def placement_scope_profile(self):
-        return self.selected_id is None or self.c_scope.currentData() == "profile"
+        """Панель завжди редагує вибір на таймлайні; профіль — лише коли нічого не вибрано (примара на кадрі)."""
+        return self.selected_id is None or self.selected_id == GHOST
 
     def set_placement_attr(self, name, value):
         if self._updating: return
@@ -158,33 +177,17 @@ class InspectorMixin:
         try:
             pl = self.placement_by_id(self.selected_id) if self.selected_id else None
             prof = self.cur_profile()
-            # один рядок, як у макеті: «Редагуєте: <профіль> на 00:12.40 · лише ця поява»
-            pname = (self.profile_of(pl.profile_id).name if pl and self.profile_of(pl.profile_id) else
-                     (prof.name if prof else ""))
-            n_sel = len(self.selected_ids)
-            if pl and n_sel > 1:
-                self.lbl_param_info.setText(f"Вибрано <b style='color:#fff'>{n_sel} появ</b> · зміни тут і перетягування "
-                                            f"на кадрі застосовуються до всіх вибраних")
-            elif pl:
-                m_ = int(pl.start // 60); tc = f"{m_:02d}:{pl.start - m_ * 60:05.2f}"
-                scope = "лише ця поява" if not self.placement_scope_profile() else "для всіх появ профілю"
-                self.lbl_param_info.setText(f"Редагуєте: <b style='color:#fff'>{pname}</b> на {tc} · {scope}")
-            elif prof:
-                hint = " · клікніть плашку на таймлайні, щоб змінити одну" if self.project.placements else \
-                       " · «Додати на відео», щоб розставити"
-                self.lbl_param_info.setText(f"Редагуєте: <b style='color:#fff'>{pname}</b> (для всіх появ){hint}")
-            else:
-                self.lbl_param_info.setText("Виберіть або додайте плашку в бібліотеці зліва.")
+            self._update_insp_header(pl, prof)
             # поля конкретної появи показуємо лише коли її вибрано
             if hasattr(self, "_form_place"):
-                for wd in (self.c_prof, self._times_w, self.k_audio):
+                for wd in (self._times_w, self.k_audio, self.lbl_pos_hint, self._pos_row, self.b_edit_ban, self.apply_card):
                     try: self._form_place.setRowVisible(wd, bool(pl))
                     except Exception: wd.setVisible(bool(pl))
 
-            self.g_place.setEnabled(bool(pl) or bool(prof)); self.g_fx.setEnabled(bool(pl) or bool(prof))
-            self.c_mode.setEnabled(bool(pl) or bool(prof))
+            self.g_place.setEnabled(bool(pl)); self.g_fx.setEnabled(bool(pl))
+            self.seg_mode.setVisible(bool(pl))
+            self.c_mode.setEnabled(bool(pl))
             for wd in (self.c_prof, self.s_start, self.s_dur, self.dur_field, self.k_audio): wd.setEnabled(bool(pl))
-            self.c_scope.setEnabled(bool(pl))
             self.b_edit_ban.setEnabled(bool(prof))
             if pl:
                 self.c_mode.setCurrentIndex(0 if pl.mode == PAUSE else 1); self.c_prof.setCurrentIndex(max(0, self.c_prof.findData(pl.profile_id)))
@@ -202,7 +205,6 @@ class InspectorMixin:
                                                         anim_type=getattr(prof, "anim_type", "none"), anim_dur=getattr(prof, "anim_dur", 0.25),
                                                         bg_dim=getattr(prof, "bg_dim", 0), bg_dim_fade=getattr(prof, "bg_dim_fade", 0.25),
                                                         bg_zoom=getattr(prof, "bg_zoom", False), bg_zoom_pct=getattr(prof, "bg_zoom_pct", 4.0))
-                self.s_x.setValue(r["cx"] * 100); self.s_y.setValue(r["cy"] * 100); self.s_scale.setValue(r["scale"] * 100)
                 self.s_rot.setValue(r["rotation"]); self.s_fi.setValue(r["fade_in"]); self.s_fo.setValue(r["fade_out"])
                 self.c_anim.setCurrentIndex(max(0, self.c_anim.findData(r.get("anim_type", "none"))))
                 self.s_anim_dur.setValue(float(r.get("anim_dur", 0.25)))
@@ -222,3 +224,152 @@ class InspectorMixin:
                 self.b_pip.setEnabled(prof.key_enabled)
         finally: self._updating = False
 
+    # --- заголовок і картка «так само всюди» ---
+    def _profile_pls_here(self, prof_id: str) -> list:
+        return sorted((q for q in self.project.placements if q.profile_id == prof_id), key=lambda q: q.start)
+
+    def _profile_pls_everywhere(self, prof_id: str) -> list:
+        """Усі появи профілю: поточне відео + інші відео пачки (кожна — (шлях, поява))."""
+        out = [(self.orig_video, q) for q in self.project.placements if q.profile_id == prof_id]
+        for path in self._video_queue:
+            if path != self.orig_video:
+                out += [(path, q) for q in self._queue_placements.get(path, []) if q.profile_id == prof_id]
+        return out
+
+    def _update_insp_header(self, pl, prof):
+        sel = [q for q in self.selected_placements() if q.id != GHOST]
+        self._snapshot_selection(sel)
+        if not pl:
+            self.lbl_param_info.setText("Виберіть плашку на таймлайні")
+            self.lbl_sel_sub.setText("Клацніть по плашці (Ctrl/Shift+клік або рамка — кілька). "
+                                     "Нові появи беруть налаштування профілю.")
+            return
+        pp = self.profile_of(pl.profile_id) or prof
+        name = pp.name if pp else "Плашка"
+        here = self._profile_pls_here(pl.profile_id)
+        k = len(here); m = len(self._profile_pls_everywhere(pl.profile_id))
+        video = os.path.basename(self.orig_video) if self.orig_video else ""
+        if len(sel) > 1:
+            self.lbl_param_info.setText(f"Вибрано {len(sel)} {_plural(len(sel), 'появу', 'появи', 'появ')}")
+            t0 = min(q.start for q in sel); t1 = max(q.start + q.duration for q in sel)
+            self.lbl_sel_sub.setText(f"{video} · {fmt_time(t0)} – {fmt_time(t1)}")
+            self.lbl_apply.setText(f"Зараз змінюються лише вибрані {len(sel)} {_plural(len(sel), 'поява', 'появи', 'появ')}. "
+                                   "Хочеш так само всюди?")
+        else:
+            n = next((i for i, q in enumerate(here, 1) if q.id == pl.id), 1)
+            self.lbl_param_info.setText(f"{name} · поява {n} з {k}")
+            self.lbl_sel_sub.setText(f"{video} · {fmt_time(pl.start)} – {fmt_time(pl.start + pl.duration)}")
+            self.lbl_apply.setText("Зараз змінюється лише ця поява. Хочеш так само всюди?")
+        short = name if len(name) <= 16 else name[:15].rstrip() + "…"
+        self.b_apply_all.setText(f"Застосувати до всіх {m} {_plural(m, 'появи', 'появ', 'появ')} «{short}»")
+        self.b_apply_all.setToolTip(f"Позиція, розмір, режим, тривалість і ефекти цієї появи — для всіх {m} появ «{name}» "
+                                    "на всіх відео пачки; так само будуть і нові появи")
+        self.b_apply_video.setText(f"Лише на цьому відео ({k})")
+        self.b_apply_video.setVisible(m != k)          # одне відео — друга кнопка нічого не додає
+        self.b_revert.setEnabled(self._selection_changed(sel))
+
+    def _snapshot_selection(self, sel: list):
+        """Стан вибраних появ у момент вибору — для «Скасувати зміни»."""
+        ids = tuple(q.id for q in sel)
+        if ids != getattr(self, "_sel_snap_ids", ()):
+            self._sel_snap_ids = ids
+            self._sel_snap = {q.id: copy.deepcopy(q) for q in sel}
+
+    def _selection_changed(self, sel: list) -> bool:
+        snap = getattr(self, "_sel_snap", {})
+        return any(q.id in snap and q.to_dict() != snap[q.id].to_dict() for q in sel)
+
+    def _sel_for_edit(self) -> list:
+        sel = [q for q in self.selected_placements() if q.id != GHOST]
+        if not sel and self.selected_id and self.selected_id != GHOST:
+            p = self.placement_by_id(self.selected_id)
+            sel = [p] if p else []
+        return sel
+
+    def _after_bulk_edit(self, msg: str):
+        self.mark_dirty(); self.rerender_layers(); self.refresh_all(); self._refresh_queue_ui()
+        self._refresh_preview_now()
+        self.statusBar().showMessage(msg, 6000)
+
+    def center_selection(self):
+        """«Центрувати»: вибрані плашки в центр кадру, розмір не змінюється. Один Ctrl+Z."""
+        sel = self._sel_for_edit()
+        if not sel:
+            return
+        self.push_undo()
+        for q in sel:
+            prof = self.profile_of(q.profile_id)
+            if prof:
+                _set_inherit(q, prof, "cx", 0.5); _set_inherit(q, prof, "cy", 0.5)
+        self._after_bulk_edit("Плашку поставлено в центр кадру" if len(sel) == 1 else
+                              f"{len(sel)} {_plural(len(sel), 'плашку', 'плашки', 'плашок')} поставлено в центр кадру")
+
+    def reset_selection_position(self):
+        """«Скинути позицію»: позиція й розмір — як збережено в профілі (останнє використання),
+        а якщо нічого не збережено — типові значення профілю. Один Ctrl+Z."""
+        sel = self._sel_for_edit()
+        if not sel:
+            return
+        self.push_undo()
+        for q in sel:
+            prof = self.profile_of(q.profile_id)
+            if prof:
+                lu = prof.last_used or {}
+                for key in _POS_KEYS:
+                    _set_inherit(q, prof, key, lu.get(key, getattr(prof, key)))
+        self._after_bulk_edit("Позицію й розмір скинуто до збережених у профілі")
+
+    def revert_selection_changes(self):
+        """«Скасувати зміни»: вибрані появи — такі, якими були в момент вибору. Один Ctrl+Z."""
+        sel = self._sel_for_edit()
+        snap = getattr(self, "_sel_snap", {})
+        changed = [q for q in sel if q.id in snap and q.to_dict() != snap[q.id].to_dict()]
+        if not changed:
+            self.statusBar().showMessage("Змін немає — нічого скасовувати", 4000)
+            return
+        self.push_undo()
+        for q in changed:
+            src = snap[q.id]
+            for key, val in src.to_dict().items():
+                setattr(q, key, copy.deepcopy(val))
+        self._after_bulk_edit(f"Зміни скасовано: {len(changed)} {_plural(len(changed), 'поява', 'появи', 'появ')}")
+
+    def apply_selection_to_profile(self, all_videos: bool = True):
+        """Скопіювати позицію, розмір, режим, тривалість і ефекти головної вибраної появи на всі появи цього
+        профілю: на всіх відео пачки (all_videos) або лише на поточному. all_videos — ще й зберегти як типові
+        для нових появ. Режим/тривалість, що не вміщаються за правилами хвоста, пропускаємо. Один Ctrl+Z."""
+        lead = self.placement_by_id(self.selected_id) if self.selected_id and self.selected_id != GHOST else None
+        prof = self.profile_of(lead.profile_id) if lead else None
+        if not lead or not prof:
+            return
+        r = lead.resolved(prof)
+        targets = self._profile_pls_everywhere(prof.id) if all_videos else \
+            [(self.orig_video, q) for q in self.project.placements if q.profile_id == prof.id]
+        multi_video = all_videos and len({p for p, _ in targets}) > 1
+        self.push_undo(batch=multi_video)
+        skipped = 0
+        videos = set()
+        for path, q in targets:
+            videos.add(path)
+            if q is lead:
+                continue
+            for key in REMEMBER_KEYS:
+                if key == "audio":
+                    q.audio = lead.audio
+                elif key in r:
+                    _set_inherit(q, prof, key, r[key])
+            vdur = (self.info.duration if self.info else 0.0) if path == self.orig_video else self._video_duration(path)
+            if vdur and fit_before_tail(q.start, lead.duration, lead.mode, vdur) is None:
+                skipped += 1
+                continue
+            q.mode, q.duration = lead.mode, lead.duration
+        if all_videos and remember_use(prof, lead):
+            self.library.save(); self.refresh_profiles()
+        n = len(targets)
+        msg = (f"Застосовано до {n} {_plural(n, 'появи', 'появ', 'появ')} «{prof.name}»"
+               + (f" на {len(videos)} відео" if len(videos) > 1 else "")
+               + ("; так само будуть і нові появи" if all_videos else ""))
+        if skipped:
+            msg += f". Режим/тривалість не змінено для {skipped} (не вміщаються біля кінця відео)"
+        self._sel_snap_ids = ()                    # застосовано — новий «початковий» стан для «Скасувати зміни»
+        self._after_bulk_edit(msg)
