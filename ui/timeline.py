@@ -184,7 +184,9 @@ class TimelineWidget(QWidget):
         g.drawText(vr.adjusted(10, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
 
         # колонка з назвами доріжок (прилипає до лівого краю видимої області)
-        lx = ev.rect().left()
+        # видима ліва межа (у прокрутці), а не межа області перемальовування: під час відтворення перемальовується
+        # лише смужка біля playhead — раніше там з'являлись «привиди» підпису «Відео»
+        lx = self.visibleRegion().boundingRect().left()
         g.fillRect(QRectF(lx, self.ruler, LEFT - 6, self.height() - self.ruler), QColor("#0e0e12"))
         g.setPen(QColor("#8a8597")); g.setFont(QFont("Segoe UI", 8))
         g.drawText(QRectF(lx + 8, self.video_y, LEFT - 14, self.video_h), Qt.AlignmentFlag.AlignVCenter, "Відео")

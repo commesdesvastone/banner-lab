@@ -47,7 +47,8 @@ def make_strip(src: str, frames: int = 24, height: int = 56) -> str | None:
     """Смуга кадрів для доріжки відео на таймлайні: `frames` кадрів рівномірно, склеєні в один PNG.
     Один запуск ffmpeg; кеш як у мініатюр."""
     try:
-        out = thumb_path(src, f"strip|{frames}|{height}")
+        # v2: tpad — смуга на всю довжину навіть коли ключових кадрів мало (раніше обривалась на останньому ключовому)
+        out = thumb_path(src, f"strip2|{frames}|{height}")
         if out.exists() and out.stat().st_size > 100:
             return str(out)
         info = probe(src)
@@ -56,12 +57,14 @@ def make_strip(src: str, frames: int = 24, height: int = 56) -> str | None:
         rate = frames / max(0.5, info.duration)
         tmp = out.with_suffix(".tmp.png")
         r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-skip_frame", "nokey", "-i", src, "-an",
-                     "-vf", f"fps={rate:.5f},scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
+                     "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
+                     f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
                      "-frames:v", "1", "-fps_mode", "vfr", str(tmp)])
         if r.returncode != 0 or not tmp.exists():
             # запасний варіант без skip_frame (деякі кодеки)
             r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-i", src, "-an",
-                         "-vf", f"fps={rate:.5f},scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
+                         "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
+                     f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
                          "-frames:v", "1", str(tmp)])
         if r.returncode == 0 and tmp.exists():
             os.replace(tmp, out)

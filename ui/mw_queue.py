@@ -76,8 +76,7 @@ class QueueMixin:
         if len(files) > 1:
             self.set_video_queue(files)
         else:
-            self._video_queue = []; self._queue_idx = -1; self._refresh_queue_ui()
-            self.load_video(files[0])
+            self.open_single_video(files[0])
 
     def open_video_batch(self):
         files, _ = QFileDialog.getOpenFileNames(self, "Виберіть відео пачкою", "", VIDEO_FILTER)
@@ -90,7 +89,17 @@ class QueueMixin:
         self._queue_idx = 0 if files else -1
         self._refresh_queue_ui()
         if files:
-            self.load_video(files[0])
+            self.load_video(files[0], placements=[])
+
+    def open_single_video(self, path: str):
+        """Одне відео (кнопка «Відео» або перетягування одного файлу): черга скидається, плашки — з чистого
+        аркуша (раніше лишались плашки попереднього відео й опинялись за межами нового ролика)."""
+        if path == self.orig_video and not self._video_queue:
+            return
+        self._video_queue = []; self._queue_idx = -1
+        self._queue_placements.clear(); self._queue_cleared.clear()
+        self.load_video(path, placements=[])
+        self._refresh_queue_ui()
 
     def clear_queue(self):
         self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
@@ -106,10 +115,8 @@ class QueueMixin:
             self._queue_idx = ni
             self._refresh_queue_ui()
             path = self._video_queue[ni]
-            self.load_video(path)
-            if path in self._queue_placements:
-                self.project.placements = copy.deepcopy(self._queue_placements[path])
-                self.selected_id = None; self.refresh_all()
+            # плашки саме цього відео; ще не відкрите відео — порожнє (експорт розставить «авто», див. черга)
+            self.load_video(path, placements=self._queue_placements.get(path, []))
 
     def _refresh_queue_ui(self):
         has_q = len(self._video_queue) > 1
@@ -127,7 +134,8 @@ class QueueMixin:
         for i, path in enumerate(items):
             pls = self.project.placements if i == cur else self._queue_placements.get(path)
             # «авто» — лише якщо експорт справді сам розставить плашки (не очищене відео і є профіль)
-            auto = path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
+            # (окреме відео експорт не заповнює сам — там «авто» не буває)
+            auto = has_q and path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
             sub = f"{len(pls)} плашок" if pls else ("авто" if auto else "без плашок")
             it = QListWidgetItem(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False),
                                  f"{os.path.basename(path)}\n{sub}")

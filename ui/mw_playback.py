@@ -1,5 +1,6 @@
 """Відео і відтворення: плеєр, проксі, перемотування, Pause, шари плашок.
 (Частина MainWindow; методи працюють з тим самим self.)"""
+import copy
 import os
 import threading
 from PySide6.QtCore import Qt, QUrl, QTimer, QSizeF
@@ -27,16 +28,21 @@ class PlaybackMixin:
     def open_video(self):
         path, _ = QFileDialog.getOpenFileName(self, "Відеоролик", "", VIDEO_FILTER)
         if path:
-            self._video_queue = []; self._queue_idx = -1; self._refresh_queue_ui()
-            self.load_video(path)
+            self.open_single_video(path)
 
-    def load_video(self, path):
+    def load_video(self, path, placements: list | None = None):
+        """Відкрити відео в редакторі. placements — плашки цього відео (None — лишити поточні: так відкриваються
+        проєкт і автозбереження, де плашки вже в self.project). Під час переходу на ІНШЕ відео (окреме відео,
+        пачка, черга) викликач передає плашки саме цього відео або [] — щоб на таймлайні не лишались плашки
+        попереднього ролика."""
         try: info = probe(path)
         except Exception as e:
             show_notice(self, "Помилка відео", str(e), "error"); return
         if not info.has_video:
             show_notice(self, "Відео", "У файлі немає відеодоріжки.", "warn"); return
         self.stop_pause(); self.info = info; self.project.video_path = path
+        if placements is not None:
+            self.project.placements = copy.deepcopy(placements); self.selected_id = None
         self._switch_history(self.orig_video, path)          # у кожного відео пачки своя історія Ctrl+Z
         self.orig_video = path; self.apply_main_source(path, 0, False)
         self.video_item.setSize(QSizeF(info.width, info.height)); self.scene.setSceneRect(0, 0, info.width, info.height)
