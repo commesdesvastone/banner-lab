@@ -13,13 +13,31 @@ from .common import GHOST
 
 
 class ProjectMixin:
-    # Запис undo: (плашки поточного відео, вибрана, знімок пачки або None).
-    # Знімок пачки {шлях відео: плашки} — лише для масового видалення на всіх відео: один Ctrl+Z повертає все.
+    # Історія Ctrl+Z / Ctrl+Y — окрема для кожного відео пачки: _undo_stack/_redo_stack — історія відкритого відео,
+    # _histories — історії інших відео (у пам'яті, поки пачка відкрита).
+    # Запис: (плашки поточного відео, вибрана, знімок пачки або None). Знімок пачки ({відео: плашки}, очищені) —
+    # лише для масового видалення на всіх відео: той самий запис лежить в історії КОЖНОГО відео пачки,
+    # тож один Ctrl+Z з будь-якого відео повертає все, а з історій інших відео запис зникає.
     def push_undo(self, batch: bool = False):
-        self._undo_stack.append((copy.deepcopy(self.project.placements), self.selected_id,
-                                 self._queue_snapshot() if batch else None))
+        entry = (copy.deepcopy(self.project.placements), self.selected_id, self._queue_snapshot() if batch else None)
+        self._undo_stack.append(entry)
         if len(self._undo_stack) > 50: self._undo_stack.pop(0)
-        self._redo_stack.clear(); self._sync_undo_btns()
+        self._redo_stack.clear()
+        if batch:
+            for path in self._video_queue:
+                if path != self.orig_video:
+                    u, r = self._histories.setdefault(path, ([], []))
+                    u.append(entry); r.clear()
+        self._sync_undo_btns()
+
+    def _switch_history(self, old: str, new: str):
+        """Інше відео відкрито — Ctrl+Z / Ctrl+Y працюють з його власною історією."""
+        if old == new:
+            return
+        if old:
+            self._histories[old] = (self._undo_stack, self._redo_stack)
+        self._undo_stack, self._redo_stack = self._histories.pop(new, ([], [])) if new else ([], [])
+        self._sync_undo_btns()
 
     def _queue_snapshot(self) -> tuple[dict, set]:
         """({відео: плашки} для всієї пачки, включно з поточним відео; множина очищених відео)."""
@@ -28,11 +46,17 @@ class ProjectMixin:
             snap[self.orig_video] = copy.deepcopy(self.project.placements)
         return snap, set(self._queue_cleared)
 
-    def _restore_step(self, entry, other_stack: list):
+    def _restore_step(self, entry, other_stack: list, undo: bool):
         pls, sel, snap = entry
-        other_stack.append((copy.deepcopy(self.project.placements), self.selected_id,
-                            self._queue_snapshot() if snap is not None else None))
+        back = (copy.deepcopy(self.project.placements), self.selected_id,
+                self._queue_snapshot() if snap is not None else None)
+        other_stack.append(back)
         if snap is not None:
+            # масовий запис: прибрати його з історій інших відео, а зворотний — покласти їм теж
+            for u, r in self._histories.values():
+                src, dst = (u, r) if undo else (r, u)
+                if any(x is entry for x in src):
+                    src[:] = [x for x in src if x is not entry]; dst.append(back)
             qmap, cleared = snap
             self._queue_placements = copy.deepcopy(qmap); self._queue_cleared = set(cleared)
             pls = copy.deepcopy(qmap.get(self.orig_video, pls))
@@ -46,12 +70,12 @@ class ProjectMixin:
 
     def undo(self):
         if not self._undo_stack: return
-        self._restore_step(self._undo_stack.pop(), self._redo_stack)
+        self._restore_step(self._undo_stack.pop(), self._redo_stack, undo=True)
         self.statusBar().showMessage("Дію скасовано (Ctrl+Z)", 2000)
 
     def redo(self):
         if not self._redo_stack: return
-        self._restore_step(self._redo_stack.pop(), self._undo_stack)
+        self._restore_step(self._redo_stack.pop(), self._undo_stack, undo=False)
         self.statusBar().showMessage("Дію повернуто (Ctrl+Y)", 2000)
 
     def copy_selected(self):

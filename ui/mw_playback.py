@@ -37,6 +37,7 @@ class PlaybackMixin:
         if not info.has_video:
             show_notice(self, "Відео", "У файлі немає відеодоріжки.", "warn"); return
         self.stop_pause(); self.info = info; self.project.video_path = path
+        self._switch_history(self.orig_video, path)          # у кожного відео пачки своя історія Ctrl+Z
         self.orig_video = path; self.apply_main_source(path, 0, False)
         self.video_item.setSize(QSizeF(info.width, info.height)); self.scene.setSceneRect(0, 0, info.width, info.height)
         self.safe_zone.set_size(info.width, info.height)

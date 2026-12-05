@@ -315,6 +315,30 @@ w.btn_clear_pls.click(); app.processEvents(); w.step_queue(1); app.processEvents
 assert w.orig_video == MAIN2 and w.project.placements == []
 w.undo(); app.processEvents()
 assert dump(w.project.placements) == before_2 and dump(w._queue_placements[MAIN]) == before_cur
+# --- окрема історія Ctrl+Z для кожного відео пачки
+w.step_queue(-1); app.processEvents(); assert w.orig_video == MAIN
+v1_before = dump(w.project.placements); v2_before = dump(w._queue_placements[MAIN2])
+w.delete_placement(w.project.placements[0].id); v1_after = dump(w.project.placements)
+assert len(v1_after) == len(v1_before) - 1
+w.step_queue(1); app.processEvents(); assert w.orig_video == MAIN2
+v2_now = dump(w.project.placements)
+w.undo(); app.processEvents()
+print("video2 after Ctrl+Z", len(w.project.placements), "was", len(v2_now))
+assert dump(w.project.placements) == v2_now, "Ctrl+Z на відео 2 не чіпає його і не переносить зміну відео 1"
+assert dump(w._queue_placements[MAIN]) == v1_after
+w.step_queue(-1); app.processEvents(); assert w.orig_video == MAIN
+w.undo(); app.processEvents()
+assert dump(w.project.placements) == v1_before, "повернулись на відео 1 — Ctrl+Z скасовує його зміну"
+w.redo(); assert dump(w.project.placements) == v1_after; w.undo()
+# масове видалення з відео 1, Ctrl+Z з відео 2 — повертає обидва; на відео 1 запис зникає
+v1_full, v2_full = dump(w.project.placements), dump(w._queue_placements.get(MAIN2, []))
+w.btn_clear_pls.click(); app.processEvents()
+w.step_queue(1); app.processEvents(); assert w.project.placements == []
+w.undo(); app.processEvents()
+assert dump(w.project.placements) == v2_full and dump(w._queue_placements[MAIN]) == v1_full, "один Ctrl+Z з будь-якого відео"
+w.step_queue(-1); app.processEvents()
+assert dump(w.project.placements) == v1_full and not any(e[2] is not None for e in w._undo_stack), "запис масового видалення не дублюється"
+print("[OK] per-video undo history in a batch; bulk delete undoable from any video")
 # --- очищені відео експортуються без плашок; після кнопки «Експорт» — попередження зі списком
 w.btn_clear_pls.click(); app.processEvents()
 assert w.cleared_videos([MAIN, MAIN2]) == {MAIN, MAIN2}

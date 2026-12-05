@@ -73,6 +73,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self.ghost = Placement(id=GHOST, mode=OVERLAY, duration=1e9)
         self._ghost_visible = False
         self._undo_stack, self._redo_stack = [], []
+        self._histories: dict[str, tuple[list, list]] = {}   # історії undo/redo інших відео пачки
         self.done_pauses, self.pause_ctx = set(), None
         self.pause_clock = QElapsedTimer(); self.pause_timer = QTimer(singleShot=True); self.pause_timer.timeout.connect(self.end_pause)
         self._scrub_timer = QElapsedTimer(); self._scrub_timer.start()

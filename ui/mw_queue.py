@@ -87,7 +87,7 @@ class QueueMixin:
 
     def set_video_queue(self, files: list[str]):
         self._video_queue = list(files)
-        self._queue_placements.clear(); self._queue_cleared.clear()
+        self._queue_placements.clear(); self._queue_cleared.clear(); self._histories.clear()
         self._queue_idx = 0 if files else -1
         self._refresh_queue_ui()
         if files:
@@ -95,6 +95,7 @@ class QueueMixin:
 
     def clear_queue(self):
         self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
+        self._histories.clear()                       # лишається історія лише відкритого відео
         self._refresh_queue_ui()
 
     def step_queue(self, delta: int):
