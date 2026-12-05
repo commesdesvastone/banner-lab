@@ -33,26 +33,25 @@ class QueueMixin:
         self.drop_overlay.stop()
         self.handle_video_drop(e)
 
-    # --- прев'ю: і файли відео, і картка плашки з бібліотеки (перетягування ПКМ) ---
+    # --- прев'ю: і файли відео, і картка плашки з бібліотеки (перетягування ЛКМ) ---
     def _drag_banner(self, e):
-        """(профіль, центр у частках кадру) для перетягування картки плашки; None — це не плашка."""
+        """Профіль для перетягування картки плашки; None — це не плашка (або немає відео)."""
         md = e.mimeData()
         if not md.hasFormat(BANNER_MIME):
             return None
         prof = self.profile_of(bytes(md.data(BANNER_MIME).data()).decode("utf-8", "ignore"))
         if not prof or not self.info:
             return None
-        W, H = self.video_size()
-        sp = self.view.mapToScene(e.position().toPoint())
-        return prof, self.drop_center(prof, sp.x() / W, sp.y() / H)
+        return prof
 
     def on_view_drag(self, e):
         if e.mimeData().hasFormat(BANNER_MIME):
             hit = self._drag_banner(e)
             if hit is None:
                 e.ignore(); return
-            prof, (cx, cy) = hit
-            W, H = self.video_size(); fw, fh = self.banner_box_frac(prof, prof.scale)
+            prof = hit
+            cx, cy, sc = self.remembered_geometry(prof)      # плашка стане туди, де була востаннє
+            W, H = self.video_size(); fw, fh = self.banner_box_frac(prof, sc)
             box = self.view.mapFromScene(QRectF((cx - fw / 2) * W, (cy - fh / 2) * H, fw * W, fh * H)).boundingRect()
             self.drop_overlay.start_banner(QRectF(box), f"Відпустіть — «{prof.name}» з'явиться о {fmt_time(self.cur_time())}")
             e.setDropAction(Qt.DropAction.CopyAction); e.accept()
@@ -65,8 +64,7 @@ class QueueMixin:
             hit = self._drag_banner(e)
             if hit is None:
                 return
-            prof, (cx, cy) = hit
-            if self.add_placement_at(prof.id, cx, cy):
+            if self.add_placement_at(hit.id):
                 e.setDropAction(Qt.DropAction.CopyAction); e.accept()
             return
         self.handle_video_drop(e)

@@ -79,44 +79,34 @@ class ClampSpin(QDoubleSpinBox):
 
 class ProfileListWidget(QListWidget):
     """Список профілів із прямим Drag & Drop банерів і контекстним меню ПКМ.
-    Затиснута ПРАВА кнопка + рух — перетягування картки на прев'ю (BANNER_MIME = id профілю);
-    просто клік ПКМ, як і раніше, відкриває меню. ЛКМ працює як завжди (без перетягування)."""
+    ЛКМ: клік вибирає картку, як і раніше; затиснута ЛКМ + рух далі за startDragDistance — перетягування
+    картки на прев'ю (BANNER_MIME = id профілю). ПКМ — лише меню."""
     def __init__(self, win):
         super().__init__()
         self.win = win
         self.setAcceptDrops(True)
-        self._rdrag_pos: QPoint | None = None
-        self._rdrag_item = None
-        self._suppress_menu = False
+        self._drag_pos: QPoint | None = None
+        self._drag_item = None
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.RightButton:
-            self._rdrag_pos = e.position().toPoint(); self._rdrag_item = self.itemAt(self._rdrag_pos)
-            self._suppress_menu = False
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = e.position().toPoint(); self._drag_item = self.itemAt(self._drag_pos)
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
-        if (self._rdrag_pos is not None and e.buttons() & Qt.MouseButton.RightButton
-                and (e.position().toPoint() - self._rdrag_pos).manhattanLength() >= QApplication.startDragDistance()):
-            it, self._rdrag_pos = self._rdrag_item, None
+        if (self._drag_pos is not None and e.buttons() & Qt.MouseButton.LeftButton
+                and (e.position().toPoint() - self._drag_pos).manhattanLength() >= QApplication.startDragDistance()):
+            it, self._drag_pos = self._drag_item, None
             pid = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
             if pid and pid in self.win.library.profiles:
-                self._suppress_menu = True          # після перетягування меню ПКМ не показуємо
                 self.start_banner_drag(it, pid)
                 return
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.MouseButton.RightButton:
-            self._rdrag_pos = None
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = None
         super().mouseReleaseEvent(e)
-
-    def viewportEvent(self, e):
-        # на Windows QContextMenuEvent приходить після відпускання ПКМ — після перетягування його гасимо
-        if e.type() == e.Type.ContextMenu and self._suppress_menu:
-            self._suppress_menu = False
-            e.accept(); return True
-        return super().viewportEvent(e)
 
     def start_banner_drag(self, item, pid: str):
         md = QMimeData(); md.setData(BANNER_MIME, pid.encode("utf-8"))

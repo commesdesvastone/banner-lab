@@ -4,7 +4,7 @@ import copy
 import os
 from PySide6.QtWidgets import QFileDialog
 
-from core.models import PAUSE, Project, Placement, new_id
+from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
 from core.pattern import auto_fill_profile
 from core.timing import TAIL_GUARD_S, clamp_duration, place_manual
@@ -127,6 +127,20 @@ class ProjectMixin:
 
     def mark_dirty(self):
         self.dirty = True; self._sig = None; self.update_title()
+        self._remember_selected()
+
+    def _remember_selected(self):
+        """Профіль запам'ятовує налаштування вибраної появи (позиція, розмір, ефекти, режим, тривалість) —
+        з ними з'являться наступні появи цього профілю."""
+        pl = self.placement_by_id(self.selected_id) if self.selected_id and self.selected_id != GHOST else None
+        prof = self.profile_of(pl.profile_id) if pl else None
+        if not prof:
+            return
+        old_label = (prof.auto_mode, prof.default_duration)
+        if remember_use(prof, pl):
+            self.save_library_soon()
+            if old_label != (prof.auto_mode, prof.default_duration) and hasattr(self, "profile_list"):
+                self.refresh_profiles()          # підпис картки: «Pause · 4 с»
 
     def update_title(self):
         n = os.path.basename(self.project_path) if self.project_path else "Новий проєкт"
@@ -206,7 +220,7 @@ class ProjectMixin:
             if placed is None:
                 return
             self.push_undo()
-            pl = Placement(profile_id=p.id, mode=p.auto_mode, start=placed[0], duration=placed[1])
+            pl = placement_from_profile(p, placed[0], placed[1])
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
 
@@ -219,29 +233,29 @@ class ProjectMixin:
             bw, bh = 16, 9
         return scale, scale * W * bh / bw / max(1, H)
 
-    def drop_center(self, prof, cx: float, cy: float) -> tuple[float, float]:
-        """Центр плашки в точці скидання, але так, щоб плашка лишалась у кадрі (якщо вона менша за кадр)."""
-        fw, fh = self.banner_box_frac(prof, prof.scale)
-        def _clamp(v: float, half: float) -> float:
-            return 0.5 if half >= 0.5 else min(max(v, half), 1.0 - half)
-        return round(_clamp(cx, fw / 2), 4), round(_clamp(cy, fh / 2), 4)
+    @staticmethod
+    def remembered_geometry(prof) -> tuple[float, float, float]:
+        """(cx, cy, scale), з якими профіль використано востаннє (або значення самого профілю)."""
+        lu = prof.last_used or {}
+        return lu.get("cx", prof.cx), lu.get("cy", prof.cy), lu.get("scale", prof.scale)
 
-    def add_placement_at(self, profile_id: str, cx: float, cy: float) -> bool:
-        """Перетягування картки з бібліотеки на прев'ю (ПКМ): одна поява на позиції курсора, як «Додати на відео» →
-        «одна поява»: у момент курсора відтворення, тривалість за правилами кліпу, захисний хвіст відео."""
+    def add_placement_at(self, profile_id: str) -> bool:
+        """Перетягування картки з бібліотеки на прев'ю (ЛКМ): одна поява в момент курсора відтворення,
+        на позиції й з розміром, з якими профіль використано востаннє, на всю довжину кліпу плашки
+        (зображення — збережена тривалість). Pause — не в захисному хвості; Overlay — зсувається, щоб доіграв."""
         p = self.profile_of(profile_id)
         if not p or not self.info:
             return False
         if self.current_profile_id != p.id:
             self.current_profile_id = p.id; self.refresh_profiles()
         t = round(self.cur_time(), 2)
-        dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
+        full = self._banner_max_dur(p)
+        dur = full if full is not None else p.default_duration
         placed = self._place_manual(t, dur, p.auto_mode)
         if placed is None:
             return False
-        cx, cy = self.drop_center(p, cx, cy)
         self.push_undo()
-        pl = Placement(profile_id=p.id, mode=p.auto_mode, start=placed[0], duration=placed[1], cx=cx, cy=cy)
+        pl = placement_from_profile(p, placed[0], placed[1])
         self.project.placements.append(pl); self.selected_id = pl.id
         self.mark_dirty(); self.refresh_all()
         self.statusBar().showMessage(f"Додано «{p.name}» о {placed[0]:.2f} с", 3000)

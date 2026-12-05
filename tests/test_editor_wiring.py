@@ -149,24 +149,30 @@ from PySide6.QtWidgets import QAbstractButton
 assert not hasattr(w, "btn_autofill")
 assert not [b for b in w.findChildren(QAbstractButton) if "Автозаповнення" in (b.text() + b.toolTip())], "кнопка «Автозаповнення»"
 print("[OK] no «Автозаповнення» button")
-# --- перетягування картки плашки з бібліотеки на прев'ю (затиснута ПКМ)
+# --- перетягування картки плашки з бібліотеки на прев'ю (затиснута ЛКМ)
 from ui.common import BANNER_MIME
+from PySide6.QtGui import QMouseEvent
 plw = w.profile_list
 card = next(plw.item(i) for i in range(plw.count()) if plw.item(i).data(Qt.ItemDataRole.UserRole) == prof.id)
 started = []; plw.start_banner_drag = lambda it_, pid: started.append(pid)
 cpos = plw.visualItemRect(card).center()
+def move_with(btn, d):
+    ev = QMouseEvent(QEvent.Type.MouseMove, QPointF(cpos + QPoint(d, 0)), QPointF(plw.viewport().mapToGlobal(cpos + QPoint(d, 0))),
+                     Qt.MouseButton.NoButton, btn, Qt.KeyboardModifier.NoModifier)
+    app.sendEvent(plw.viewport(), ev)
+QTest.mousePress(plw.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, cpos)
+assert w.current_profile_id == prof.id, "клік ЛКМ вибирає картку, як і раніше"
+move_with(Qt.MouseButton.LeftButton, 1); assert started == [], "рух менший за поріг — не перетягування"
+move_with(Qt.MouseButton.LeftButton, 30)
+QTest.mouseRelease(plw.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, cpos)
+print("left-drag started", started); assert started == [prof.id], "ЛКМ + рух починає перетягування картки"
 QTest.mousePress(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
-from PySide6.QtGui import QMouseEvent
-mv = QMouseEvent(QEvent.Type.MouseMove, QPointF(cpos + QPoint(30, 0)), QPointF(plw.viewport().mapToGlobal(cpos + QPoint(30, 0))),
-                 Qt.MouseButton.NoButton, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
-app.sendEvent(plw.viewport(), mv)
-print("right-drag started", started); assert started == [prof.id], "ПКМ + рух починає перетягування картки"
+move_with(Qt.MouseButton.RightButton, 30)
+QTest.mouseRelease(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
+assert started == [prof.id], "ПКМ більше не перетягує"
 menus = []; plw.customContextMenuRequested.disconnect(); plw.customContextMenuRequested.connect(lambda pos_: menus.append(pos_))
 from PySide6.QtGui import QContextMenuEvent
-app.sendEvent(plw.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, cpos, plw.viewport().mapToGlobal(cpos))); assert menus == [], "після перетягування меню ПКМ не з'являється"
-QTest.mousePress(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
-QTest.mouseRelease(plw.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, cpos)
-app.sendEvent(plw.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, cpos, plw.viewport().mapToGlobal(cpos))); assert len(menus) == 1, "звичайний клік ПКМ — меню як раніше"
+app.sendEvent(plw.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, cpos, plw.viewport().mapToGlobal(cpos))); assert len(menus) == 1, "ПКМ — меню"
 w.view.dropped.disconnect(); w.view.dropped.connect(w.on_view_drop)
 _mds = []                                   # QMimeData живе, поки живе подія (інакше — падіння в Qt)
 def bmd():
@@ -174,31 +180,42 @@ def bmd():
 def view_pt(fx, fy):
     return QPointF(w.view.mapFromScene(QPointF(fx * W, fy * H)))
 real_dur = w.info.duration; w.info.duration = 40.0          # 10-секундне тестове відео: щоб момент був поза хвостом
+# профіль востаннє використано так: (0.3, 0.2), розмір 0.45, fade_in 0.4, Pause
+prof.auto_mode = PAUSE_ = "pause"; prof.last_used = dict(cx=0.3, cy=0.2, scale=0.45, fade_in=0.4)
+w.selected_id = None; w.refresh_all()
 w.seek(3.0, throttle=False); app.processEvents()
 n0, u0 = len(w.project.placements), len(w._undo_stack)
-de = QDragEnterEvent(view_pt(0.25, 0.3).toPoint(), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+de = QDragEnterEvent(view_pt(0.8, 0.8).toPoint(), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dragEnterEvent(de); assert de.isAccepted() and w.drop_overlay.isVisible() and w.drop_overlay._banner is not None, "підсвітка скидання плашки"
-dr = QDropEvent(view_pt(0.25, 0.3), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+box = w.drop_overlay._banner[0]; exp_c = view_pt(0.3, 0.2)
+assert abs(box.center().x() - exp_c.x()) < 3 and abs(box.center().y() - exp_c.y()) < 3, "рамка — там, де плашка була востаннє"
+dr = QDropEvent(view_pt(0.8, 0.8), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
 assert not w.drop_overlay.isVisible()
 assert len(w.project.placements) == n0 + 1 and len(w._undo_stack) == u0 + 1
-new = w.project.placements[-1]; print("dropped at", new.start, new.cx, new.cy, new.duration, new.mode)
+new = w.project.placements[-1]; r = new.resolved(prof); print("dropped at", new.start, r["cx"], r["cy"], r["scale"], new.duration, new.mode)
 assert new.profile_id == prof.id and abs(new.start - round(w.cur_time(), 2)) < 0.05 and w.selected_id == new.id
-assert abs(new.cx - 0.25) < 0.01 and abs(new.cy - 0.3) < 0.01, "центр плашки — у точці скидання"
-assert new.duration <= w._banner_max_dur(prof) + 1e-6, "тривалість ≤ довжини кліпу"
-dr = QDropEvent(view_pt(0.01, 0.995), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
-w.view.dropEvent(dr); app.processEvents(); edge = w.project.placements[-1]
-fw, fh = w.banner_box_frac(prof, prof.scale); print("edge drop", edge.cx, edge.cy, "half box", fw / 2, fh / 2)
-assert abs(edge.cx - fw / 2) < 0.01 and abs(edge.cy - (1 - fh / 2)) < 0.01, "плашка біля краю не виходить за кадр"
+assert (r["cx"], r["cy"], r["scale"], r["fade_in"]) == (0.3, 0.2, 0.45, 0.4), "позиція, розмір, ефекти — з останнього використання"
+assert abs(new.duration - w._banner_max_dur(prof)) < 1e-6 and new.mode == "pause", "на всю довжину кліпу плашки"
 # скидання Pause в останні 15 с відео — відмова з повідомленням
 w.info.duration = real_dur; w.seek(real_dur - 1.0, throttle=False); app.processEvents()
 n1 = len(w.project.placements)
-dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
 print("tail drop:", w.statusBar().currentMessage().encode("unicode_escape")[:60])
 assert len(w.project.placements) == n1 and "не додано" in w.statusBar().currentMessage(), "скидання в хвості відхилено"
-w.project.placements = [x for x in w.project.placements if x not in (new, edge)]; w.refresh_all()
-print("[OK] right-drag banner card onto preview: placement at drop point, clamped, tail guard")
+# профіль запам'ятовує, як появу змінили: перемістили, змінили тривалість і режим
+new.cx, new.cy, new.scale = 0.6, 0.7, 0.35; w.selected_id = new.id; w.mark_dirty()
+assert prof.last_used["cx"] == 0.6 and prof.last_used["cy"] == 0.7 and prof.last_used["scale"] == 0.35
+w.info.duration = 40.0; w.seek(3.0, throttle=False); app.processEvents()
+w.selected_id = None
+dr = QDropEvent(view_pt(0.1, 0.1), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+w.view.dropEvent(dr); app.processEvents(); nxt = w.project.placements[-1]; r2 = nxt.resolved(prof)
+assert nxt is not new and (r2["cx"], r2["cy"], r2["scale"]) == (0.6, 0.7, 0.35), "наступна поява — там, де була попередня"
+w.info.duration = real_dur
+w.project.placements = [x for x in w.project.placements if x not in (new, nxt)]; w.selected_id = None; w.refresh_all()
+prof.last_used = {}; prof.auto_mode = "pause"
+print("[OK] left-drag banner card onto preview: last-used position/size, full clip length, tail guard, profile remembers")
 # --- захисний хвіст 15 с — лише для Pause; Overlay — будь-де, якщо доіграє до кінця відео
 from core.models import PAUSE
 D_ = w.info.duration                                   # 10-секундне тестове відео: усе — у хвості Pause

@@ -93,7 +93,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         connect_editor_bus(self.editor_bus, self)
         self.view = PreviewView(self.scene)
         self.view.backgroundClicked.connect(lambda: None if self.eyedrop else self.toggle_play())
-        self.view.dragEntered.connect(self.on_view_drag)      # відео-файли і картки плашок (ПКМ)
+        self.view.dragEntered.connect(self.on_view_drag)      # відео-файли і картки плашок (ЛКМ)
         self.view.dragLeft.connect(lambda: self.drop_overlay.stop() if getattr(self, "drop_overlay", None) else None)
         self.view.dropped.connect(self.on_view_drop)
         self.main_player.mediaStatusChanged.connect(self.on_media_status)
