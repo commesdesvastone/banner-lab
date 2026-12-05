@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QProgressBar,
                                QScrollArea, QWidget, QComboBox, QSpinBox, QLineEdit, QCheckBox, QFrame, QFileDialog)
-from core.batch import plan_jobs, run_batch, default_workers
+from core.batch import plan_jobs, run_batch, default_workers, files_without_banners
 from core.exporter import detect_best_encoder
 from .dialogs import play_done_chime, _fmt_eta
 from .winnative import TaskbarProgress, notify, flash_if_inactive
@@ -71,12 +71,13 @@ class ExportDialog(QDialog):
 
     def __init__(self, parent, files: list, profs: dict, saved_map: dict, used_profs: list,
                  single_out: str | None = None, ui_state: dict | None = None,
-                 warnings: list | None = None):
+                 warnings: list | None = None, keep_empty: set | None = None):
         super().__init__(parent)
         self.setWindowTitle("Експорт" if single_out else f"Експорт пачки · {len(files)} відео")
         self.setMinimumSize(820, 520)
         self.files, self.profs, self.saved_map, self.used_profs = list(files), profs, saved_map, used_profs
         self.single_out = single_out
+        self.keep_empty = set(keep_empty or ())       # очищені користувачем відео: без плашок, без автозаповнення
         self.ui_state = ui_state if ui_state is not None else {}
         self.worker = None
         self.warnings = list(warnings or [])
@@ -175,6 +176,11 @@ class ExportDialog(QDialog):
             self._pick_folder()
             if not self.folder:
                 return
+        empty = files_without_banners(self.files, self.saved_map, self.used_profs, self.keep_empty)
+        if empty:
+            from .dialogs import confirm_no_banner_export
+            if not confirm_no_banner_export(self, [os.path.basename(f) for f in empty]):
+                return
         draft = PRESETS[self.c_preset.currentIndex()][1]
         workers, tpl = self.s_par.value(), self.e_tpl.text().strip() or "{profile}"
         loud = self.k_loud.isChecked()
@@ -185,9 +191,11 @@ class ExportDialog(QDialog):
         for w in (self.b_start, self.c_preset, self.s_par, self.e_tpl, self.b_folder, self.k_loud):
             w.setEnabled(False)
         files, profs, saved, used, folder, single = self.files, self.profs, self.saved_map, self.used_profs, self.folder, self.single_out
+        keep_empty = set(self.keep_empty)
 
         def job(wk: _Worker):
-            jobs = plan_jobs(files, saved, used, profs, folder or os.path.dirname(single), name_template=tpl)
+            jobs = plan_jobs(files, saved, used, profs, folder or os.path.dirname(single), name_template=tpl,
+                             keep_empty=keep_empty)
             if single:
                 src, _, pr, info = jobs[0]
                 jobs = [(src, single, pr, info)]

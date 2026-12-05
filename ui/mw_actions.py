@@ -90,17 +90,19 @@ class ActionsMixin:
             elif msg.clickedButton() != b_one:
                 return
 
-        if not self.info or not self.project.placements:
+        if not self.info:
             show_notice(self, "Експорт", "Завантажте відео та додайте плашку (кнопка «➜ Додати» біля профілю).", "info"); return
         default = str(Path(self.project.video_path).with_name(Path(self.project.video_path).stem + "_banners.mp4"))
         out, _ = QFileDialog.getSaveFileName(self, "Зберегти готове відео", default, "MP4 (*.mp4)")
         if not out: return
         if not out.lower().endswith(".mp4"): out += ".mp4"
         self.stop_pause(); self.main_player.pause()
+        # без плашок — дозволено; після кнопки «Експорт» діалог попередить
         self._open_export_dialog([self.project.video_path],
-                                 {self.project.video_path: copy.deepcopy(self.project.placements)}, [], single_out=out)
+                                 {self.project.video_path: copy.deepcopy(self.project.placements)}, [], single_out=out,
+                                 keep_empty={self.project.video_path})
 
-    def _open_export_dialog(self, files, saved_map, used_profs, single_out=None):
+    def _open_export_dialog(self, files, saved_map, used_profs, single_out=None, keep_empty=None):
         from .export_dialog import ExportDialog
         warnings = []
         if self.info and self.project.placements:
@@ -110,7 +112,7 @@ class ActionsMixin:
             except Exception:
                 warnings = []
         dlg = ExportDialog(self, files, dict(self.library.profiles), saved_map, used_profs, single_out=single_out,
-                           ui_state=self._ui_state, warnings=warnings)
+                           ui_state=self._ui_state, warnings=warnings, keep_empty=keep_empty)
         dlg.exec()
         self._save_state()
 
@@ -127,4 +129,5 @@ class ActionsMixin:
         self.stop_pause(); self.main_player.pause()
         profs = dict(self.library.profiles)
         used_profs = [profs[pid] for pid in dict.fromkeys(p.profile_id for p in self.project.placements) if pid in profs] or ([prof] if prof else [])
-        self._open_export_dialog(files, copy.deepcopy(self._queue_placements), used_profs)
+        self._open_export_dialog(files, copy.deepcopy(self._queue_placements), used_profs,
+                                 keep_empty=self.cleared_videos(files))

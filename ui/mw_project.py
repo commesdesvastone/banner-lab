@@ -21,19 +21,21 @@ class ProjectMixin:
         if len(self._undo_stack) > 50: self._undo_stack.pop(0)
         self._redo_stack.clear(); self._sync_undo_btns()
 
-    def _queue_snapshot(self) -> dict:
+    def _queue_snapshot(self) -> tuple[dict, set]:
+        """({відео: плашки} для всієї пачки, включно з поточним відео; множина очищених відео)."""
         snap = copy.deepcopy(self._queue_placements)
         if self.orig_video:
             snap[self.orig_video] = copy.deepcopy(self.project.placements)
-        return snap
+        return snap, set(self._queue_cleared)
 
     def _restore_step(self, entry, other_stack: list):
         pls, sel, snap = entry
         other_stack.append((copy.deepcopy(self.project.placements), self.selected_id,
                             self._queue_snapshot() if snap is not None else None))
         if snap is not None:
-            self._queue_placements = copy.deepcopy(snap)
-            pls = copy.deepcopy(snap.get(self.orig_video, pls))
+            qmap, cleared = snap
+            self._queue_placements = copy.deepcopy(qmap); self._queue_cleared = set(cleared)
+            pls = copy.deepcopy(qmap.get(self.orig_video, pls))
         self.project.placements, self.selected_id = pls, sel
         self._sync_undo_btns(); self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
@@ -82,9 +84,16 @@ class ProjectMixin:
         if not n: return
         self.push_undo()
         self.project.placements.clear()
+        if self.orig_video: self._queue_cleared.add(self.orig_video)
         self.selected_id = None
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
         self.statusBar().showMessage(f"Видалено {n} плашок на цьому відео. Ctrl+Z — відновити", 4000)
+
+    def cleared_videos(self, files) -> set:
+        """Відео, з яких користувач видалив плашки і які досі порожні: експорт без плашок (без автозаповнення)."""
+        def pls_of(f):
+            return self.project.placements if f == self.orig_video else self._queue_placements.get(f)
+        return {f for f in files if f in self._queue_cleared and not pls_of(f)}
 
     def on_clear_pls_clicked(self):
         """Велика кнопка: у пачці — усі відео, інакше — поточне."""
@@ -94,11 +103,12 @@ class ProjectMixin:
             self.clear_all_placements()
 
     def clear_placements_all_videos(self, confirm: bool = True):
-        snap = self._queue_snapshot()
+        snap, _ = self._queue_snapshot()
         counts = {k: len(v) for k, v in snap.items() if v and k in self._video_queue}
         n, m = sum(counts.values()), len(counts)
         if not n:
-            self.statusBar().showMessage("На відео пачки немає плашок", 2500); return
+            self._queue_cleared.update(self._video_queue); self._refresh_queue_ui()
+            self.statusBar().showMessage("На відео пачки немає плашок — експортуються без плашок", 3000); return
         if confirm and not ask_confirm(self, "Видалити плашки",
                                        f"Видалити плашки на всіх {len(self._video_queue)} відео?\n"
                                        f"Це {n} плашок. Ctrl+Z — відновити."):
@@ -107,6 +117,7 @@ class ProjectMixin:
         for path in self._video_queue:
             if path in self._queue_placements:
                 self._queue_placements[path] = []
+        self._queue_cleared.update(self._video_queue)        # експорт: без плашок, без автозаповнення
         self.project.placements = []; self.selected_id = None
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
         self.statusBar().showMessage(f"Видалено {n} плашок на {m} відео. Ctrl+Z — відновити", 5000)
@@ -127,6 +138,8 @@ class ProjectMixin:
 
     def mark_dirty(self):
         self.dirty = True; self._sig = None; self.update_title()
+        if self.project.placements and self.orig_video in self._queue_cleared:
+            self._queue_cleared.discard(self.orig_video)       # плашку додали знову — звичайне відео
         self._remember_selected()
 
     def _remember_selected(self):
@@ -282,6 +295,8 @@ class ProjectMixin:
     def delete_placement(self, pid):
         self.push_undo()
         self.project.placements = [p for p in self.project.placements if p.id != pid]
+        if not self.project.placements and self.orig_video:
+            self._queue_cleared.add(self.orig_video)          # останню плашку видалено — експорт без плашок
         if self.selected_id == pid: self.selected_id = None
         self._ghost_visible = False
         self.mark_dirty(); self.refresh_all()

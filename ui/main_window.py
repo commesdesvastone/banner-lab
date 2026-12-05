@@ -56,6 +56,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._video_queue = []
         self._queue_idx = -1
         self._queue_placements: dict[str, list[Placement]] = {}
+        self._queue_cleared: set[str] = set()      # відео, з яких плашки видалено: експорт без плашок
         self._clipboard_pl = None
         self._silence_cache: dict[str, list[float]] = {}
         self._ban_dur_cache: dict[str, float] = {}

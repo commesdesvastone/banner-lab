@@ -84,8 +84,9 @@ print("[OK] export_one:", label, f"duration {oi.duration:.2f}")
 
 # 4. Пачка паралельно (2 потоки), унікальні імена, прогрес до 1.0
 files = [main, long_, main]
-jobs = plan_jobs(files, {}, [prof], {prof.id: prof}, tmp)
+jobs = plan_jobs(files, {}, [prof], {prof.id: prof}, tmp, keep_empty={main})
 assert len({j[1] for j in jobs}) == 3
+assert jobs[0][2].placements == [] == jobs[2][2].placements and jobs[1][2].placements,     "очищене відео — без плашок (експорт без плашки працює), решта — автозаповнення"
 prog = []
 states = {}
 run_batch(jobs, {prof.id: prof}, lambda v, m: prog.append(v), threading.Event(), workers=2,

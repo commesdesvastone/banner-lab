@@ -315,6 +315,52 @@ w.btn_clear_pls.click(); app.processEvents(); w.step_queue(1); app.processEvents
 assert w.orig_video == MAIN2 and w.project.placements == []
 w.undo(); app.processEvents()
 assert dump(w.project.placements) == before_2 and dump(w._queue_placements[MAIN]) == before_cur
+# --- очищені відео експортуються без плашок; після кнопки «Експорт» — попередження зі списком
+w.btn_clear_pls.click(); app.processEvents()
+assert w.cleared_videos([MAIN, MAIN2]) == {MAIN, MAIN2}
+labels = [w.queue_list.item(i).text() for i in range(w.queue_list.count())]
+print("queue labels", [x.encode("unicode_escape") for x in labels]); assert all("без плашок" in x for x in labels)
+from core.batch import files_without_banners, will_autofill
+assert files_without_banners([MAIN, MAIN2], {}, [prof], {MAIN2}) == [MAIN2]
+assert will_autofill(MAIN, {}, [prof]) and not will_autofill(MAIN, {}, [prof], {MAIN}) and not will_autofill(MAIN, {}, [])
+import ui.export_dialog as ED
+from ui.dialogs import notify as NT
+planned_calls = []
+ED.plan_jobs = lambda *a_, **k_: (planned_calls.append(set(k_.get("keep_empty", ()))), [])[1]
+ED.run_batch = lambda *a_, **k_: None
+shown = []
+def fake_confirm(answer):
+    def f(parent, names):
+        shown.append(list(names)); return answer
+    return f
+w._open_export_dialog = lambda files, saved, used, single_out=None, keep_empty=None: shown.append(("open", set(keep_empty or ())))
+w.batch_export(); assert shown[-1] == ("open", {MAIN, MAIN2}), "у діалог експорту передано очищені відео"
+dlg = ED.ExportDialog(w, [MAIN, MAIN2], dict(w.library.profiles), {}, [prof], ui_state={}, keep_empty={MAIN2})
+dlg.folder = TMP
+import ui.dialogs as UD
+UD.confirm_no_banner_export = fake_confirm(False)
+dlg._start(); assert shown[-1] == ["main2.mp4"] and dlg.worker is None and not planned_calls, "«Скасувати» — експорт не починається"
+UD.confirm_no_banner_export = fake_confirm(True)
+dlg._start()
+for _ in range(50):
+    app.processEvents(); QTest.qWait(20)
+    if planned_calls: break
+print("export planned keep_empty", planned_calls); assert planned_calls == [{MAIN2}], "«Експортувати» — очищене відео без плашок"
+dlg.worker.wait(2000); dlg.reject()
+# справжнє вікно попередження: список назв, «Скасувати» → False
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QListWidget, QPushButton
+seen = {}
+def _answer():
+    d = app.activeModalWidget(); lst = d.findChild(QListWidget, "no_banner_list")
+    seen["names"] = [lst.item(i).text() for i in range(lst.count())]
+    next(b for b in d.findChildren(QPushButton) if b.text() == "Скасувати").click()
+QTimer.singleShot(200, _answer)
+assert NT.confirm_no_banner_export(w, ["a.mp4", "b.mp4"]) is False and seen["names"] == ["a.mp4", "b.mp4"]
+# плашку додали знову — відео знову звичайне
+w.project.placements = [mk(1.0, OVERLAY, 0.5)]; w.mark_dirty()
+assert w.orig_video not in w._queue_cleared
+print("[OK] cleared videos export without banners; warning dialog lists them; cancel aborts")
 # одне відео: лише велика кнопка, як раніше
 w.clear_queue(); w._refresh_queue_ui(); app.processEvents()
 assert not w.btn_clear_cur.isVisible() and w.btn_clear_pls.text() == "Видалити всі плашки"

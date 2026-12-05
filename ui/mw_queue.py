@@ -87,14 +87,14 @@ class QueueMixin:
 
     def set_video_queue(self, files: list[str]):
         self._video_queue = list(files)
-        self._queue_placements.clear()
+        self._queue_placements.clear(); self._queue_cleared.clear()
         self._queue_idx = 0 if files else -1
         self._refresh_queue_ui()
         if files:
             self.load_video(files[0])
 
     def clear_queue(self):
-        self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear()
+        self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
         self._refresh_queue_ui()
 
     def step_queue(self, delta: int):
@@ -126,7 +126,9 @@ class QueueMixin:
         self.lbl_queue_h.setText(f"ЧЕРГА ВІДЕО · {len(items)}")
         for i, path in enumerate(items):
             pls = self.project.placements if i == cur else self._queue_placements.get(path)
-            sub = f"{len(pls)} плашок" if pls else "авто"
+            # «авто» — лише якщо експорт справді сам розставить плашки (не очищене відео і є профіль)
+            auto = path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
+            sub = f"{len(pls)} плашок" if pls else ("авто" if auto else "без плашок")
             it = QListWidgetItem(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False),
                                  f"{os.path.basename(path)}\n{sub}")
             it.setToolTip(path); self.queue_list.addItem(it)

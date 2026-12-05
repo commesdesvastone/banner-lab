@@ -96,3 +96,33 @@ def ask_confirm(parent, title: str, text: str) -> bool:
     bot.addWidget(b_no); bot.addWidget(b_yes)
     fl.addLayout(bot); outer.addWidget(frame)
     return dlg.exec() == QDialog.DialogCode.Accepted
+
+
+def confirm_no_banner_export(parent, names: list[str]) -> bool:
+    """Після кнопки «Експорт»: список відео, які підуть без плашки (прокрутка, якщо їх багато).
+    True — «Експортувати», False — «Скасувати»."""
+    from PySide6.QtWidgets import QFrame, QListWidget
+    dlg = QDialog(parent); dlg.setObjectName("no_banner_confirm")
+    dlg.setWindowTitle("Експорт без плашки")
+    dlg.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+    dlg.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    dlg.setMinimumWidth(420)
+    outer = QVBoxLayout(dlg); outer.setContentsMargins(0, 0, 0, 0)
+    frame = QFrame(); frame.setStyleSheet("QFrame { background:#15131c; border:1px solid #352c44; border-radius:14px; }")
+    fl = QVBoxLayout(frame); fl.setContentsMargins(18, 16, 18, 16); fl.setSpacing(10)
+    top = QHBoxLayout(); top.setSpacing(10)
+    badge = QLabel("!"); badge.setFixedSize(30, 30); badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    badge.setStyleSheet("background:#f59e0b; color:#ffffff; font-weight:800; font-size:15px; border-radius:15px; border:0;")
+    t_lbl = QLabel("Експорт без плашки"); t_lbl.setStyleSheet("font-size:14px; font-weight:800; color:#ffffff; border:0;")
+    top.addWidget(badge); top.addWidget(t_lbl, 1); fl.addLayout(top)
+    msg = QLabel("Ці відео будуть експортовані без плашки:"); msg.setWordWrap(True)
+    msg.setStyleSheet("color:#d6d3e0; font-size:13px; border:0;"); fl.addWidget(msg)
+    lst = QListWidget(); lst.setObjectName("no_banner_list"); lst.addItems(names)
+    lst.setStyleSheet("QListWidget { background:#0f0d14; border:1px solid #262230; border-radius:8px; color:#ffffff; }")
+    lst.setMaximumHeight(min(220, 12 + 24 * len(names))); fl.addWidget(lst)
+    bot = QHBoxLayout(); bot.addStretch(1)
+    b_no = QPushButton("Скасувати"); b_no.clicked.connect(dlg.reject)
+    b_yes = QPushButton("Експортувати"); b_yes.setObjectName("primary"); b_yes.clicked.connect(dlg.accept)
+    bot.addWidget(b_no); bot.addWidget(b_yes); fl.addLayout(bot)
+    outer.addWidget(frame)
+    return dlg.exec() == QDialog.DialogCode.Accepted

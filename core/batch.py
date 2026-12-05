@@ -52,14 +52,28 @@ def render_name(template: str, video_path: str, profile_names: list, index: int)
     return safe_filename(name, stem + "_banners")
 
 
-def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = "{profile}"):
-    """Список (src, out, project, info). Імена файлів визначаються тут, послідовно, щоб не було колізій."""
+def will_autofill(f, saved_map, used_profs, keep_empty=frozenset()) -> bool:
+    """Чи розставить експорт плашки на цьому відео сам: власних появ немає, користувач його не очищав
+    (keep_empty — відео, з яких плашки видалили: вони йдуть без плашок) і є профіль для автозаповнення."""
+    return not saved_map.get(f) and f not in keep_empty and bool(used_profs)
+
+
+def files_without_banners(files, saved_map, used_profs, keep_empty=frozenset()) -> list:
+    """Відео, які буде експортовано без жодної плашки (для попередження перед експортом)."""
+    return [f for f in files if not saved_map.get(f) and not will_autofill(f, saved_map, used_profs, keep_empty)]
+
+
+def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = "{profile}", keep_empty=frozenset()):
+    """Список (src, out, project, info). Імена файлів визначаються тут, послідовно, щоб не було колізій.
+    keep_empty — відео, з яких користувач видалив плашки: експортуються без плашок (без автозаповнення)."""
     used_names: set = set()
     jobs: list = []
     for f in files:
         info = probe(f)
         if saved_map.get(f):
             pls = saved_map[f]
+        elif f in keep_empty:
+            pls = []
         else:
             pls, spts = [], None
             for up in used_profs:
