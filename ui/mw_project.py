@@ -107,28 +107,59 @@ class ProjectMixin:
         self.statusBar().showMessage("Дію повернуто (Ctrl+Y)", 2000)
 
     def copy_selected(self):
-        if self.selected_id and self.selected_id != GHOST:
-            self.copy_placement(self.selected_id)
+        pls = [p for p in self.selected_placements() if p.id != GHOST]
+        if len(pls) > 1:
+            self._clipboard_pls = copy.deepcopy(sorted(pls, key=lambda x: x.start))
+            self._clipboard_pl = copy.deepcopy(self._clipboard_pls[0])
+            self.statusBar().showMessage(f"Скопійовано {len(pls)} плашок (Ctrl+V — вставити від позначки часу)", 2500)
+        elif pls:
+            self.copy_placement(pls[0].id)
 
     def copy_placement(self, pid: str):
         p = self.placement_by_id(pid)
         if p:
-            self._clipboard_pl = copy.deepcopy(p)
+            self._clipboard_pl = copy.deepcopy(p); self._clipboard_pls = [copy.deepcopy(p)]
             self.statusBar().showMessage("Плашку скопійовано (Ctrl+V щоб вставити)", 2000)
 
     def paste_placement(self):
-        if not self._clipboard_pl or not self.info: return
-        c = copy.deepcopy(self._clipboard_pl)
-        c.id = new_id()
-        placed = self._place_manual(round(self.cur_time(), 2), c.duration, c.mode)
-        if placed is None:
+        """Ctrl+V: вставити скопійоване від позначки часу (кілька — зі збереженням проміжків між ними)."""
+        src = getattr(self, "_clipboard_pls", None) or ([self._clipboard_pl] if self._clipboard_pl else [])
+        if not src or not self.info: return
+        t0, base = round(self.cur_time(), 2), min(p.start for p in src)
+        new = []
+        for p in src:
+            c = copy.deepcopy(p); c.id = new_id()
+            placed = self._place_manual(round(t0 + p.start - base, 2), c.duration, c.mode)
+            if placed is not None:
+                c.start, c.duration = placed; new.append(c)
+        if not new:
             return
-        c.start, c.duration = placed
         self.push_undo()
-        self.project.placements.append(c)
-        self.selected_id = c.id
+        self.project.placements.extend(new)
+        self.set_selection([c.id for c in new])
         self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage("Плашку вставлено", 2000)
+        skipped = len(src) - len(new)
+        self.statusBar().showMessage(f"Вставлено {len(new)} плашок" + (f", {skipped} не вмістились" if skipped else "")
+                                     if len(src) > 1 else "Плашку вставлено", 2500)
+
+    def select_many(self, ids, primary=None):
+        """Мультивибір з таймлайна (Ctrl/Shift+клік, рамка)."""
+        self.set_selection(ids, primary)
+        p = self.placement_by_id(self.selected_id) if self.selected_id else None
+        if p and self.current_profile_id != p.profile_id:
+            self.current_profile_id = p.profile_id; self.refresh_profiles()
+        self.refresh_all()
+        n = len(self.selected_ids)
+        if n > 1:
+            self.statusBar().showMessage(f"Вибрано {n} плашок: тягніть будь-яку — рухаються всі разом", 3000)
+
+    def select_all_placements(self):
+        """Ctrl+A / «Вибрати всі»: усі плашки поточного відео."""
+        if getattr(self, "queue_list", None) is not None and self.queue_list.hasFocus():
+            return
+        ids = [p.id for p in sorted(self.project.placements, key=lambda x: x.start)]
+        if ids:
+            self.select_many(ids, ids[0])
 
     def clear_all_placements(self):
         """Лише поточне відео (таймлайн, меню, менша кнопка в пачці)."""
@@ -400,7 +431,16 @@ class ProjectMixin:
         if getattr(self, "queue_list", None) is not None and self.queue_list.hasFocus() and self.queue_list.count():
             self.remove_from_queue(max(0, self.queue_list.currentRow()))         # Delete у списку черги
             return
-        if self.selected_id and self.selected_id != GHOST: self.delete_placement(self.selected_id)
+        ids = [i for i in self.selected_ids if i != GHOST]
+        if len(ids) > 1:
+            self.push_undo()
+            self.project.placements = [p for p in self.project.placements if p.id not in ids]
+            if not self.project.placements and self.orig_video:
+                self._queue_cleared.add(self.orig_video)
+            self.selected_id = None; self._ghost_visible = False
+            self.mark_dirty(); self.refresh_all()
+            self.statusBar().showMessage(f"Видалено {len(ids)} плашок. Ctrl+Z — відновити", 3000)
+        elif self.selected_id and self.selected_id != GHOST: self.delete_placement(self.selected_id)
 
     def duplicate_placement(self, pid):
         p = self.placement_by_id(pid)
@@ -414,7 +454,11 @@ class ProjectMixin:
         self.project.placements.append(c); self.selected_id = c.id; self.mark_dirty(); self.refresh_all()
 
     def select_placement(self, pid):
-        self.selected_id = pid
+        ids = self.selected_ids
+        if pid and pid in ids and len(ids) > 1:          # клік по одній із вибраних (прев'ю) — вибір лишається
+            self.set_selection(ids, pid)
+        else:
+            self.selected_id = pid
         p = self.placement_by_id(pid) if pid else None
         if p: self.current_profile_id = p.profile_id; self.refresh_profiles()
         self.refresh_all()

@@ -37,6 +37,10 @@ class EditorContext:
     def selected_id(self):
         return getattr(self._win, "selected_id", None)
 
+    @property
+    def selected_ids(self) -> list:
+        return list(getattr(self._win, "selected_ids", []) or [])
+
     def has_clipboard(self) -> bool:
         return bool(getattr(self._win, "_clipboard_pl", None))
 

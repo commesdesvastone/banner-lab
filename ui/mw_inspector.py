@@ -29,6 +29,16 @@ class InspectorMixin:
                 "Режим не змінено: Overlay має доіграти до кінця відео — скоротіть появу або перенесіть раніше", 6000)
             QTimer.singleShot(0, self.refresh_inspector)          # повернути перемикач
             return
+        group = [q for q in self.selected_placements() if q.id != GHOST and q is not p]
+        if name == "start" and group:                     # кілька вибраних: зсуваємо всі на ту саму різницю
+            delta = value - p.start
+            for q in group:
+                q.start = round(max(0.0, q.start + delta), 2)
+        elif name in ("mode", "duration", "audio") and group:
+            for q in group:
+                if name == "mode" and self.info and fit_before_tail(q.start, q.duration, value, self.info.duration) is None:
+                    continue
+                setattr(q, name, value)
         setattr(p, name, value); self.mark_dirty()
         if name in ("mode", "profile_id", "start", "duration"): self.timeline.refresh()
         if name in ("profile_id",): self.current_profile_id = value; self.refresh_profiles(); self.refresh_all()
@@ -38,7 +48,9 @@ class InspectorMixin:
         if self.placement_scope_profile():
             p = self.cur_profile()
             if p: setattr(p, name, value); self.save_library_soon()
-        else: setattr(self.placement_by_id(self.selected_id), name, value)
+        else:
+            for q in self.selected_placements() or [self.placement_by_id(self.selected_id)]:
+                setattr(q, name, value)
         if name in ("bg_dim", "bg_dim_fade"):
             self._dim_preview_active = True
             QTimer.singleShot(2500, lambda: (setattr(self, "_dim_preview_active", False), self._refresh_preview_now()))
@@ -74,7 +86,27 @@ class InspectorMixin:
         p = self.placement_by_id(pid)
         return self.cur_profile() if (pid == GHOST or self.placement_scope_profile()) else p
 
+    def _group_for(self, pid) -> list:
+        """Кілька вибраних появ і тягнуть одну з них — рухаються/масштабуються всі вибрані."""
+        ids = self.selected_ids
+        if pid in ids and len(ids) > 1:
+            return [p for p in self.selected_placements() if p.id != GHOST]
+        return []
+
     def on_item_moved(self, pid, cx, cy):
+        group = self._group_for(pid)
+        if group:
+            lead = self.placement_by_id(pid); prof = self.profile_of(lead.profile_id)
+            if prof:
+                r = lead.resolved(prof); dx, dy = cx - r["cx"], cy - r["cy"]
+                for q in group:
+                    pq = self.profile_of(q.profile_id)
+                    if pq:
+                        rq = q.resolved(pq)
+                        q.cx, q.cy = max(0.0, min(1.0, rq["cx"] + dx)), max(0.0, min(1.0, rq["cy"] + dy))
+                for lay in self.layers.values(): lay.apply_geometry()
+                self.refresh_inspector()
+            return
         tgt = self._move_target(pid)
         if tgt: tgt.cx, tgt.cy = max(0.0, min(1.0, cx)), max(0.0, min(1.0, cy)); self.refresh_inspector()
 
@@ -84,6 +116,17 @@ class InspectorMixin:
         self.mark_dirty()
 
     def on_item_scaled(self, pid, scale):
+        group = self._group_for(pid)
+        if group:
+            lead = self.placement_by_id(pid); prof = self.profile_of(lead.profile_id)
+            if prof:
+                k = scale / max(1e-6, lead.resolved(prof)["scale"])
+                for q in group:
+                    pq = self.profile_of(q.profile_id)
+                    if pq:
+                        q.scale = max(0.02, min(3.0, q.resolved(pq)["scale"] * k))
+                self.refresh_inspector(); self.rerender_layers(); self.mark_dirty()
+            return
         tgt = self._move_target(pid)
         if tgt:
             tgt.scale = scale
@@ -118,7 +161,11 @@ class InspectorMixin:
             # один рядок, як у макеті: «Редагуєте: <профіль> на 00:12.40 · лише ця поява»
             pname = (self.profile_of(pl.profile_id).name if pl and self.profile_of(pl.profile_id) else
                      (prof.name if prof else ""))
-            if pl:
+            n_sel = len(self.selected_ids)
+            if pl and n_sel > 1:
+                self.lbl_param_info.setText(f"Вибрано <b style='color:#fff'>{n_sel} появ</b> · зміни тут і перетягування "
+                                            f"на кадрі застосовуються до всіх вибраних")
+            elif pl:
                 m_ = int(pl.start // 60); tc = f"{m_:02d}:{pl.start - m_ * 60:05.2f}"
                 scope = "лише ця поява" if not self.placement_scope_profile() else "для всіх появ профілю"
                 self.lbl_param_info.setText(f"Редагуєте: <b style='color:#fff'>{pname}</b> на {tc} · {scope}")

@@ -152,7 +152,7 @@ class BannerItem(QGraphicsPixmapItem):
         pm = self.pixmap()
         if pm.isNull():
             return
-        is_sel = (self.layer.pid == self.layer.ctx.selected_id) or (self.layer.pid == "ghost")
+        is_sel = (self.layer.pid in self.layer.ctx.selected_ids) or (self.layer.pid == "ghost")
         if not (self._hovered or self._dragging or self._resizing or is_sel):
             return
         painter.save()

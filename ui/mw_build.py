@@ -294,8 +294,13 @@ class BuildMixin:
         self.btn_clear_cur = QPushButton("Видалити плашки на цьому відео"); self.btn_clear_cur.setObjectName("danger_soft_sm")
         self.btn_clear_cur.setToolTip("Прибрати плашки лише з поточного відео пачки (Ctrl+Z — відновити)")
         self.btn_clear_cur.clicked.connect(self.clear_all_placements); self.btn_clear_cur.hide()
-        tl_hdr.addWidget(lbl_tl_h); tl_hdr.addStretch(1); tl_hdr.addWidget(self.btn_clear_cur); tl_hdr.addWidget(self.btn_clear_pls)
-        lbl_tl_h.setText("ТАЙМЛАЙН · Ctrl+C / Ctrl+V / Delete")
+        self.btn_sel_all = QPushButton("Вибрати всі"); self.btn_sel_all.setObjectName("ghost")
+        self.btn_sel_all.setToolTip("Вибрати всі плашки на цьому відео (Ctrl+A): тягніть будь-яку — рухаються всі разом. "
+                                    "Ctrl+клік — додати/прибрати одну, Shift+клік — діапазон, рамка мишею по порожньому місцю.")
+        self.btn_sel_all.clicked.connect(self.select_all_placements)
+        tl_hdr.addWidget(lbl_tl_h); tl_hdr.addStretch(1); tl_hdr.addWidget(self.btn_sel_all)
+        tl_hdr.addWidget(self.btn_clear_cur); tl_hdr.addWidget(self.btn_clear_pls)
+        lbl_tl_h.setText("ТАЙМЛАЙН · Ctrl+A / Ctrl+C / Ctrl+V / Delete · Ctrl/Shift+клік, рамка — кілька плашок")
         tl_wlay.addLayout(tl_hdr)
 
         self.timeline = TimelineWidget(self.editor_ctx)
@@ -304,6 +309,7 @@ class BuildMixin:
         self.timeline.seekRequested.connect(lambda t: self.seek(t, throttle=True))
         self.timeline.scrubFinished.connect(lambda t: self.seek(t, throttle=False))
         self.timeline.selectionChanged.connect(self.select_placement)
+        self.timeline.multiSelectRequested.connect(self.select_many)
         self.timeline.edited.connect(self.on_timeline_edit); self.timeline.editFinished.connect(self.mark_dirty)
         self.timeline.deleteRequested.connect(self.delete_placement); self.timeline.duplicateRequested.connect(self.duplicate_placement)
         self.timeline.videoRemoveRequested.connect(self.clear_video)

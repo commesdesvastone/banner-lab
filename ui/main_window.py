@@ -28,6 +28,33 @@ from .mw_actions import ActionsMixin
 
 
 class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMixin, InspectorMixin, ActionsMixin, QMainWindow):
+    # Вибір появ: selected_id — головна (її показує інспектор), selected_ids — усі вибрані (мультивибір на
+    # таймлайні: Ctrl/Shift+клік, рамка, Ctrl+A). Присвоєння selected_id = X скидає вибір до однієї появи.
+    @property
+    def selected_id(self):
+        return getattr(self, "_sel", None)
+
+    @selected_id.setter
+    def selected_id(self, v):
+        self._sel = v
+        self._multi = [v] if v else []
+
+    @property
+    def selected_ids(self) -> list:
+        """Ідентифікатори вибраних появ поточного відео (головна — перша)."""
+        ids = [i for i in getattr(self, "_multi", []) if self.placement_by_id(i)]
+        return ids
+
+    def set_selection(self, ids, primary=None):
+        ids = [i for i in dict.fromkeys(ids) if i and self.placement_by_id(i)]
+        primary = primary if primary in ids else (ids[0] if ids else None)
+        self.selected_id = primary
+        if primary:
+            self._multi = [primary] + [i for i in ids if i != primary]
+
+    def selected_placements(self) -> list:
+        return [p for p in (self.placement_by_id(i) for i in self.selected_ids) if p]
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("BANNER LAB")
@@ -120,6 +147,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self.redo)
         QShortcut(QKeySequence("Ctrl+C"), self, activated=self.copy_selected)
         QShortcut(QKeySequence("Ctrl+V"), self, activated=self.paste_placement)
+        QShortcut(QKeySequence("Ctrl+A"), self, activated=self.select_all_placements)
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_video)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_project)
         QShortcut(QKeySequence("Ctrl+E"), self, activated=self.export_video)

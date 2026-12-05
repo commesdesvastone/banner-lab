@@ -29,6 +29,7 @@ class TimelineWidget(QWidget):
     pasteRequested = Signal()
     clearAllRequested = Signal()
     undoSnapshotRequested = Signal()       # перед перетягуванням появи — знімок для Ctrl+Z
+    multiSelectRequested = Signal(list, object)   # ids, головна: Ctrl/Shift+клік, рамка
 
     def __init__(self, ctx):
         """ctx: ui.editor_api.EditorContext — лише читання стану; дії йдуть сигналами."""
@@ -38,6 +39,7 @@ class TimelineWidget(QWidget):
         self._compact = False
         self._snap_t = None
         self._strip = None           # QPixmap: смуга кадрів відео
+        self._band = None            # рамка вибору: dict(p0, p1, base, active)
         self._apply_metrics()
         self.setMouseTracking(True)
         self.setMinimumHeight(self.lane_y + 2 * (self.lane_h + self.gap) + 8)
@@ -196,16 +198,23 @@ class TimelineWidget(QWidget):
             g.drawText(QRectF(lx + 8, ly, LEFT - 14, self.lane_h), Qt.AlignmentFlag.AlignVCenter, title)
 
         # банери
+        self._sel_ids = set(self.ctx.selected_ids) | ({self.ctx.selected_id} if self.ctx.selected_id else set())
         for p, lane in self.layout_lanes():
             r = self.rect_of(p, lane)
             if not r.intersects(QRectF(ev.rect())): continue
             prof = self.ctx.profile_of(p.profile_id); c = C_PAUSE if p.mode == PAUSE else C_OVER
             gr = QLinearGradient(r.topLeft(), r.bottomLeft()); gr.setColorAt(0, c[0]); gr.setColorAt(1, c[1])
-            sel = p.id == self.ctx.selected_id
+            sel = p.id in self._sel_ids
             g.setBrush(gr); g.setPen(QPen(C_SEL, 2) if sel else Qt.PenStyle.NoPen); g.drawRoundedRect(r, 7, 7)
             g.setPen(QColor("#08090c"))
             g.drawText(r.adjusted(8, 0, -5, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        (prof.name if prof else "?"))
+
+        # рамка вибору
+        if self._band and self._band["active"]:
+            br = QRectF(self._band["p0"], self._band["p1"]).normalized()
+            g.setPen(QPen(QColor("#ff5c85"), 1, Qt.PenStyle.DashLine)); g.setBrush(QColor(255, 46, 99, 40))
+            g.drawRect(br)
 
         # лінія магніту країв
         if self._snap_t is not None:
@@ -275,14 +284,41 @@ class TimelineWidget(QWidget):
             self.set_playhead(t); self.seekRequested.emit(t); self.update()
             return
         p, zone = self.hit(pos)
+        mods = e.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        cur = list(self.ctx.selected_ids)
+        if p and ctrl:                       # Ctrl+клік — додати/прибрати з вибору
+            ids = [i for i in cur if i != p.id] if p.id in cur else cur + [p.id]
+            self.multiSelectRequested.emit(ids, p.id if p.id in ids else (ids[0] if ids else None))
+            return
+        if p and shift and self.ctx.selected_id:   # Shift+клік — усі появи між головною і цією (за часом)
+            a = self.ctx.placement_by_id(self.ctx.selected_id)
+            if a is not None:
+                lo, hi = sorted((a.start, p.start))
+                ids = [x.id for x in self.ctx.project.placements if lo - 1e-6 <= x.start <= hi + 1e-6]
+                self.multiSelectRequested.emit(ids, p.id)
+                return
         if p:
             self.undoSnapshotRequested.emit()
-            self.selectionChanged.emit(p.id)
-            self.drag = dict(id=p.id, zone=zone, x0=pos.x(), start=p.start, dur=p.duration)
+            group = {}
+            if p.id in cur and len(cur) > 1 and zone == "move":     # тягнемо всі вибрані разом
+                group = {i: (q.start, q.duration, q.mode) for i in cur
+                         if (q := self.ctx.placement_by_id(i)) is not None}
+                self.multiSelectRequested.emit(cur, p.id)
+            else:
+                self.selectionChanged.emit(p.id)
+            self.drag = dict(id=p.id, zone=zone, x0=pos.x(), start=p.start, dur=p.duration, group=group)
+        elif pos.y() >= self.lane_y - self.gap:        # порожнє місце на доріжках плашок — рамка вибору
+            if not ctrl:
+                self.selectionChanged.emit(None)
+            self._band = dict(p0=pos, p1=pos, base=cur if ctrl else [], active=False)
+            t = self._scrub_snap(self.t_of(pos.x()), mods)
+            self.set_playhead(t); self.seekRequested.emit(t); self.update()
         else:
             self.selectionChanged.emit(None)
             self._scrubbing = True
-            t = self._scrub_snap(self.t_of(pos.x()), e.modifiers())
+            t = self._scrub_snap(self.t_of(pos.x()), mods)
             self.set_playhead(t); self.seekRequested.emit(t); self.update()
 
     def mouseMoveEvent(self, e):
@@ -292,6 +328,13 @@ class TimelineWidget(QWidget):
             self.set_playhead(t)
             self.seekRequested.emit(t)
             self.update()
+            return
+        if self._band is not None:
+            b = self._band; b["p1"] = pos
+            if not b["active"] and (pos - b["p0"]).manhattanLength() >= 4:
+                b["active"] = True
+            if b["active"]:
+                self.update()
             return
         if self.drag:
             p = self.ctx.placement_by_id(self.drag["id"]); d = self.drag
@@ -311,6 +354,17 @@ class TimelineWidget(QWidget):
                         raw_s = max(0.0, s2 - d["dur"]); self._snap_t = sn2
                 if self.ctx.info:               # Pause — не в захисний хвіст; Overlay — доіграє до кінця відео
                     raw_s = min(raw_s, latest_start(d["dur"], p.mode, self.ctx.info.duration))
+                if d.get("group"):              # усі вибрані зсуваються на той самий час у межах правил
+                    delta = raw_s - d["start"]
+                    lo = max(-s0 for s0, _, _ in d["group"].values())
+                    hi = min((latest_start(du, mo, self.ctx.info.duration) - s0 if self.ctx.info else 1e9)
+                             for s0, du, mo in d["group"].values())
+                    delta = max(lo, min(hi, delta))
+                    for gid, (s0, _du, _mo) in d["group"].items():
+                        q = self.ctx.placement_by_id(gid)
+                        if q is not None:
+                            q.start = round(max(0.0, s0 + delta), 2)
+                    self.edited.emit(p.id); self.update(); return
                 p.start = round(raw_s, 2)
             elif d["zone"] == "r":
                 raw_e = max(d["start"] + 0.1, d["start"] + d["dur"] + dt)
@@ -335,7 +389,17 @@ class TimelineWidget(QWidget):
         self.setCursor(Qt.CursorShape.SizeHorCursor if zone in ("l", "r") else
                        Qt.CursorShape.OpenHandCursor if p else Qt.CursorShape.ArrowCursor)
 
+    def band_ids(self, rect: QRectF) -> list:
+        return [p.id for p, lane in self.layout_lanes() if self.rect_of(p, lane).intersects(rect)]
+
     def mouseReleaseEvent(self, e):
+        if self._band is not None:
+            b, self._band = self._band, None
+            if b["active"]:
+                ids = b["base"] + [i for i in self.band_ids(QRectF(b["p0"], b["p1"]).normalized()) if i not in b["base"]]
+                self.multiSelectRequested.emit(ids, ids[0] if ids else None)
+            self.update()
+            return
         if self._scrubbing:
             self._scrubbing = False
             t = self._scrub_snap(self.t_of(e.position().x()), e.modifiers())
@@ -345,7 +409,12 @@ class TimelineWidget(QWidget):
             self.update()
             return
         if self.drag:
-            self.drag = None; self._snap_t = None; self.refresh(); self.editFinished.emit()
+            d, self.drag = self.drag, None
+            self._snap_t = None
+            if d.get("group") and abs(e.position().x() - d["x0"]) < 2:
+                # клік без перетягування по одній із вибраних — лишити вибраною лише її
+                self.multiSelectRequested.emit([d["id"]], d["id"])
+            self.refresh(); self.editFinished.emit()
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
