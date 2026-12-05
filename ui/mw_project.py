@@ -4,10 +4,10 @@ import copy
 import os
 from PySide6.QtWidgets import QFileDialog
 
-from core.models import Project, Placement, new_id
+from core.models import PAUSE, Project, Placement, new_id
 from core.probe import find_speech_pauses, probe
 from core.pattern import auto_fill_profile
-from core.timing import TAIL_GUARD_S, clamp_duration, fit_before_tail
+from core.timing import TAIL_GUARD_S, clamp_duration, place_manual
 from .dialogs import AutoFillDialog, show_notice
 from .common import GHOST
 
@@ -53,11 +53,10 @@ class ProjectMixin:
         if not self._clipboard_pl or not self.info: return
         c = copy.deepcopy(self._clipboard_pl)
         c.id = new_id()
-        c.start = round(self.cur_time(), 2)
-        fitted = self._fit_manual(c.start, c.duration, c.mode)
-        if fitted is None:
+        placed = self._place_manual(round(self.cur_time(), 2), c.duration, c.mode)
+        if placed is None:
             return
-        c.duration = fitted
+        c.start, c.duration = placed
         self.push_undo()
         self.project.placements.append(c)
         self.selected_id = c.id
@@ -163,11 +162,11 @@ class ProjectMixin:
         elif d.action == "single":
             t = round(self.cur_time(), 2)
             dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
-            fitted = self._fit_manual(t, dur, p.auto_mode)
-            if fitted is None:
+            placed = self._place_manual(t, dur, p.auto_mode)
+            if placed is None:
                 return
             self.push_undo()
-            pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=fitted)
+            pl = Placement(profile_id=p.id, mode=p.auto_mode, start=placed[0], duration=placed[1])
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
 
@@ -197,26 +196,34 @@ class ProjectMixin:
             self.current_profile_id = p.id; self.refresh_profiles()
         t = round(self.cur_time(), 2)
         dur = clamp_duration(p.default_duration, self._banner_max_dur(p))
-        fitted = self._fit_manual(t, dur, p.auto_mode)
-        if fitted is None:
+        placed = self._place_manual(t, dur, p.auto_mode)
+        if placed is None:
             return False
         cx, cy = self.drop_center(p, cx, cy)
         self.push_undo()
-        pl = Placement(profile_id=p.id, mode=p.auto_mode, start=t, duration=fitted, cx=cx, cy=cy)
+        pl = Placement(profile_id=p.id, mode=p.auto_mode, start=placed[0], duration=placed[1], cx=cx, cy=cy)
         self.project.placements.append(pl); self.selected_id = pl.id
         self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage(f"Додано «{p.name}» о {t:.2f} с", 3000)
+        self.statusBar().showMessage(f"Додано «{p.name}» о {placed[0]:.2f} с", 3000)
         return True
 
-    def _fit_manual(self, start: float, duration: float, mode: str) -> float | None:
-        """Ручне додавання: в останні TAIL_GUARD_S с відео не ставимо (статус-повідомлення); Overlay обрізаємо до зони."""
+    def _place_manual(self, start: float, duration: float, mode: str) -> tuple[float, float] | None:
+        """Ручне додавання (core.timing.place_manual): Pause — не в останні TAIL_GUARD_S с відео;
+        Overlay — зсувається раніше, щоб доіграти до кінця відео. Відмова — повідомлення в рядку стану."""
         if not self.info:
-            return duration
-        fitted = fit_before_tail(start, duration, mode, self.info.duration)
-        if fitted is None:
-            self.statusBar().showMessage(
-                f"Плашку не додано: в останні {TAIL_GUARD_S:g} с відео плашки не ставляться", 5000)
-        return fitted
+            return start, duration
+        placed = place_manual(start, duration, mode, self.info.duration)
+        if placed is None:
+            self.statusBar().showMessage(self.placement_refusal(mode), 5000)
+        elif abs(placed[0] - start) > 0.005:
+            self.statusBar().showMessage(f"Overlay зсунуто на {placed[0]:.2f} с, щоб доіграв до кінця відео", 4000)
+        return placed
+
+    @staticmethod
+    def placement_refusal(mode: str) -> str:
+        if mode == PAUSE:
+            return f"Плашку не додано: Pause не ставиться в останні {TAIL_GUARD_S:g} с відео"
+        return "Плашку не додано: Overlay довший за саме відео"
 
     def delete_placement(self, pid):
         self.push_undo()
@@ -231,11 +238,11 @@ class ProjectMixin:
     def duplicate_placement(self, pid):
         p = self.placement_by_id(pid)
         if not p: return
-        c = copy.deepcopy(p); c.id = new_id(); c.start = round(p.start + p.duration + 0.5, 2)
-        fitted = self._fit_manual(c.start, c.duration, c.mode)
-        if fitted is None:
+        c = copy.deepcopy(p); c.id = new_id()
+        placed = self._place_manual(round(p.start + p.duration + 0.5, 2), c.duration, c.mode)
+        if placed is None:
             return
-        c.duration = fitted
+        c.start, c.duration = placed
         self.push_undo()
         self.project.placements.append(c); self.selected_id = c.id; self.mark_dirty(); self.refresh_all()
 

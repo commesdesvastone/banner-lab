@@ -79,7 +79,7 @@ class AutoFillDialog(QDialog):
         lay.addLayout(f)
 
         note = QLabel(f"Ці параметри зберігаються окремо для кожного профілю. "
-                      f"В останні {TAIL_GUARD_S:g} с відео плашки не ставляться.")
+                      f"Pause не ставиться в останні {TAIL_GUARD_S:g} с відео; Overlay — лише якщо доіграє до кінця.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#7b8299; font-size:12px;")
         lay.addWidget(note)

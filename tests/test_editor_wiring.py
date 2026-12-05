@@ -190,7 +190,7 @@ dr = QDropEvent(view_pt(0.01, 0.995), Qt.DropAction.CopyAction, bmd(), Qt.MouseB
 w.view.dropEvent(dr); app.processEvents(); edge = w.project.placements[-1]
 fw, fh = w.banner_box_frac(prof, prof.scale); print("edge drop", edge.cx, edge.cy, "half box", fw / 2, fh / 2)
 assert abs(edge.cx - fw / 2) < 0.01 and abs(edge.cy - (1 - fh / 2)) < 0.01, "плашка біля краю не виходить за кадр"
-# скидання в останні 12 с відео — відмова з повідомленням
+# скидання Pause в останні 15 с відео — відмова з повідомленням
 w.info.duration = real_dur; w.seek(real_dur - 1.0, throttle=False); app.processEvents()
 n1 = len(w.project.placements)
 dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
@@ -199,9 +199,39 @@ print("tail drop:", w.statusBar().currentMessage().encode("unicode_escape")[:60]
 assert len(w.project.placements) == n1 and "не додано" in w.statusBar().currentMessage(), "скидання в хвості відхилено"
 w.project.placements = [x for x in w.project.placements if x not in (new, edge)]; w.refresh_all()
 print("[OK] right-drag banner card onto preview: placement at drop point, clamped, tail guard")
-# --- ручне додавання в останні 12 с відео — відмова
-assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
-print("[OK] manual placement refused inside the tail guard")
+# --- захисний хвіст 15 с — лише для Pause; Overlay — будь-де, якщо доіграє до кінця відео
+from core.models import PAUSE
+D_ = w.info.duration                                   # 10-секундне тестове відео: усе — у хвості Pause
+assert w._place_manual(D_ - 1.0, 2.0, PAUSE) is None and "Pause" in w.statusBar().currentMessage()
+assert w._place_manual(2.0, 2.0, OVERLAY) == (2.0, 2.0)
+assert w._place_manual(D_ - 1.0, 2.0, OVERLAY) == (round(D_ - 2.0, 2), 2.0), "Overlay зсувається, щоб доіграти до кінця"
+assert w._place_manual(1.0, D_ + 1.0, OVERLAY) is None, "Overlay, довший за відео, — відмова"
+# перемикання Overlay → Pause у хвості відхиляється, режим лишається
+w.selected_id = pl.id; w.refresh_all(); app.processEvents(); assert pl.mode == OVERLAY
+w.set_placement_attr("mode", PAUSE); app.processEvents()
+print("mode switch:", pl.mode); assert pl.mode == OVERLAY and "Режим не змінено" in w.statusBar().currentMessage()
+# таймлайн: Overlay не перетягується за кінець відео
+tl = w.timeline; tl.refresh(); app.processEvents()
+x = None
+for px in range(tl.width()):
+    for py in range(tl.lane_y, tl.lane_y + 2*(tl.lane_h+tl.gap)):
+        p_, z = tl.hit(QPointF(px, py))
+        if p_ is pl and z == "move": x = (px, py); break
+    if x: break
+assert x, "поява не знайдена на таймлайні"
+QTest.mousePress(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(*x))
+QTest.mouseMove(tl, QPoint(x[0] + int(tl.pps * 30), x[1]))
+QTest.mouseRelease(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, QPoint(x[0] + int(tl.pps * 30), x[1]))
+print("timeline overlay end", pl.start + pl.duration, "video", D_); assert pl.start + pl.duration <= D_ + 1e-6
+# Overlay перетягуванням з бібліотеки біля кінця: зсувається, а не відхиляється
+prof.auto_mode = OVERLAY; w.seek(D_ - 0.5, throttle=False); app.processEvents()
+n2 = len(w.project.placements)
+dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier)
+w.view.dropEvent(dr); app.processEvents()
+ov = w.project.placements[-1]; print("overlay drop near end", ov.start, ov.duration, ov.mode)
+assert len(w.project.placements) == n2 + 1 and ov.mode == OVERLAY and abs(ov.start + ov.duration - D_) < 0.02
+w.project.placements.remove(ov); prof.auto_mode = PAUSE; w.refresh_all()
+print("[OK] tail guard 15 s for Pause only; Overlay anywhere if it plays to the end")
 # --- тривалість ≤ довжини плашки: автовиправлення, пресети, «Макс», повзунок, нова плашка = уся довжина
 BAN8 = os.path.join(TMP, "ban8.mp4")
 subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=320x180:r=30:d=8.1", BAN8], check=True)

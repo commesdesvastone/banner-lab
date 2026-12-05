@@ -1,4 +1,4 @@
-"""Спільна математика часу (core/timing.py): прев'ю = експорт, захисний хвіст 12 с, плашка без зациклення.
+"""Спільна математика часу (core/timing.py): прев'ю = експорт, захисний хвіст 15 с (лише Pause), плашка без зациклення.
 Запуск: python tests/test_timing.py"""
 import os
 import re
@@ -13,7 +13,7 @@ from core.probe import probe, find_tool
 from core.exporter import build_plan
 from core.pattern import auto_fill_profile, generate
 from core.timing import (TAIL_GUARD_S, banner_envelope, banner_opacity, clip_play_length, fit_before_tail,
-                         output_time, tail_guard_start, visible_window)
+                         latest_start, output_time, place_manual, tail_guard_start, visible_window)
 
 FF = find_tool("ffmpeg")
 TMP = tempfile.mkdtemp(prefix="bl_timing_")
@@ -89,24 +89,43 @@ def test_preview_matches_export():
 
 
 def test_tail_guard():
-    assert TAIL_GUARD_S == 12.0
-    assert tail_guard_start(60.0) == 48.0 and tail_guard_start(8.0) == 0.0
-    assert fit_before_tail(47.0, 5.0, PAUSE, 60.0) == 5.0           # Pause до зони — можна
-    assert fit_before_tail(46.0, 5.0, OVERLAY, 60.0) == 2.0         # Overlay обрізається до зони
-    assert fit_before_tail(48.0, 5.0, PAUSE, 60.0) is None          # у зоні — відмова
-    assert fit_before_tail(47.9, 5.0, OVERLAY, 60.0) is None        # залишок < 0.25 с — відмова
+    assert TAIL_GUARD_S == 15.0
+    assert tail_guard_start(60.0) == 45.0 and tail_guard_start(8.0) == 0.0
+    # Pause: старт до останніх 15 с — можна, у зоні — відмова
+    assert fit_before_tail(44.0, 5.0, PAUSE, 60.0) == 5.0
+    assert fit_before_tail(45.0, 5.0, PAUSE, 60.0) is None
+    # Overlay: хвоста немає, але має доіграти до кінця відео повністю (не обрізається)
+    assert fit_before_tail(50.0, 5.0, OVERLAY, 60.0) == 5.0
+    assert fit_before_tail(55.0, 5.0, OVERLAY, 60.0) == 5.0         # закінчується рівно з відео
+    assert fit_before_tail(56.0, 5.0, OVERLAY, 60.0) is None        # не доіграє — пропустити
+    # ручне додавання: Pause як вище; Overlay зсувається раніше; довший за відео — відмова
+    assert place_manual(44.0, 5.0, PAUSE, 60.0) == (44.0, 5.0) and place_manual(50.0, 5.0, PAUSE, 60.0) is None
+    assert place_manual(50.0, 5.0, OVERLAY, 60.0) == (50.0, 5.0)
+    assert place_manual(58.0, 5.0, OVERLAY, 60.0) == (55.0, 5.0)
+    assert place_manual(2.0, 8.0, OVERLAY, 6.0) is None
+    assert place_manual(5.0, 4.0, OVERLAY, 6.0) == (2.0, 4.0)       # коротке відео: Overlay можна, Pause — ні
+    assert place_manual(1.0, 4.0, PAUSE, 6.0) is None
+    # таймлайн: найпізніший старт
+    assert latest_start(5.0, PAUSE, 60.0) == 44.99 and latest_start(5.0, OVERLAY, 60.0) == 55.0
     for mode in (PAUSE, OVERLAY):
         prof = BannerProfile(name="G", path=BAN, default_duration=4.0, auto_start=2.0, auto_gap_min=3.0,
                              auto_gap_max=3.0)
         pls = auto_fill_profile(prof, 60.0, mode)
         assert pls, mode
-        assert all(p.start < 48.0 for p in pls), [p.start for p in pls]
-        if mode == OVERLAY:
-            assert all(p.start + p.duration <= 48.0 + 1e-6 for p in pls), [(p.start, p.duration) for p in pls]
-        assert auto_fill_profile(prof, 11.0, mode) == []           # коротке відео цілком у захисній зоні
+        if mode == PAUSE:
+            assert all(p.start < 45.0 for p in pls), [p.start for p in pls]
+            assert auto_fill_profile(prof, 11.0, mode) == []       # коротке відео цілком у захисній зоні
+        else:
+            assert all(p.start + p.duration <= 60.0 + 1e-6 and p.duration == 4.0 for p in pls), [(p.start, p.duration) for p in pls]
+            assert max(p.start for p in pls) > 45.0                 # Overlay ставиться і в останні 15 с
+            assert auto_fill_profile(prof, 11.0, mode)              # коротке відео: Overlay можна
         t = PatternTemplate(mode=mode, start=1.0, interval=5.0, duration=3.0, profile_ids=[prof.id])
-        assert all(p.start < 48.0 for p in generate(t, 60.0))
-    print("[OK] tail guard: nothing placed in the last 12 s")
+        gen = generate(t, 60.0)
+        if mode == PAUSE:
+            assert all(p.start < 45.0 for p in gen)
+        else:
+            assert all(p.start + p.duration <= 60.0 + 1e-6 for p in gen)
+    print("[OK] tail guard: Pause not in the last 15 s, Overlay only if it plays to the end")
 
 
 def test_no_banner_loop():
