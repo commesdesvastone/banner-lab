@@ -57,6 +57,11 @@ QPushButton#danger_soft {
     color:#f87171; font-weight:600; border-radius:8px; padding:4px 9px;
 }
 QPushButton#danger_soft:hover { background:rgba(239,68,68,0.24); }
+QPushButton#danger_soft_sm {
+    background:transparent; border:1px solid rgba(239,68,68,0.28);
+    color:#f87171; font-size:11px; border-radius:7px; padding:2px 8px;
+}
+QPushButton#danger_soft_sm:hover { background:rgba(239,68,68,0.16); }
 
 QPushButton#seg_l, QPushButton#seg_r { background:#17141f; border:1px solid #2d2738; padding:5px 10px; font-weight:600; }
 QPushButton#seg_l { border-top-right-radius:0; border-bottom-right-radius:0; }

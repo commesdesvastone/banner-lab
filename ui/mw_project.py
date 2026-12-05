@@ -8,15 +8,34 @@ from core.models import PAUSE, Project, Placement, new_id
 from core.probe import find_speech_pauses, probe
 from core.pattern import auto_fill_profile
 from core.timing import TAIL_GUARD_S, clamp_duration, place_manual
-from .dialogs import AutoFillDialog, show_notice
+from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
 
 
 class ProjectMixin:
-    def push_undo(self):
-        self._undo_stack.append((copy.deepcopy(self.project.placements), self.selected_id))
+    # Запис undo: (плашки поточного відео, вибрана, знімок пачки або None).
+    # Знімок пачки {шлях відео: плашки} — лише для масового видалення на всіх відео: один Ctrl+Z повертає все.
+    def push_undo(self, batch: bool = False):
+        self._undo_stack.append((copy.deepcopy(self.project.placements), self.selected_id,
+                                 self._queue_snapshot() if batch else None))
         if len(self._undo_stack) > 50: self._undo_stack.pop(0)
         self._redo_stack.clear(); self._sync_undo_btns()
+
+    def _queue_snapshot(self) -> dict:
+        snap = copy.deepcopy(self._queue_placements)
+        if self.orig_video:
+            snap[self.orig_video] = copy.deepcopy(self.project.placements)
+        return snap
+
+    def _restore_step(self, entry, other_stack: list):
+        pls, sel, snap = entry
+        other_stack.append((copy.deepcopy(self.project.placements), self.selected_id,
+                            self._queue_snapshot() if snap is not None else None))
+        if snap is not None:
+            self._queue_placements = copy.deepcopy(snap)
+            pls = copy.deepcopy(snap.get(self.orig_video, pls))
+        self.project.placements, self.selected_id = pls, sel
+        self._sync_undo_btns(); self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
     def _sync_undo_btns(self):
         if hasattr(self, "btn_undo"):
@@ -25,18 +44,12 @@ class ProjectMixin:
 
     def undo(self):
         if not self._undo_stack: return
-        self._redo_stack.append((copy.deepcopy(self.project.placements), self.selected_id))
-        pls, sel = self._undo_stack.pop()
-        self.project.placements, self.selected_id = pls, sel
-        self._sync_undo_btns(); self.mark_dirty(); self.refresh_all()
+        self._restore_step(self._undo_stack.pop(), self._redo_stack)
         self.statusBar().showMessage("Дію скасовано (Ctrl+Z)", 2000)
 
     def redo(self):
         if not self._redo_stack: return
-        self._undo_stack.append((copy.deepcopy(self.project.placements), self.selected_id))
-        pls, sel = self._redo_stack.pop()
-        self.project.placements, self.selected_id = pls, sel
-        self._sync_undo_btns(); self.mark_dirty(); self.refresh_all()
+        self._restore_step(self._redo_stack.pop(), self._undo_stack)
         self.statusBar().showMessage("Дію повернуто (Ctrl+Y)", 2000)
 
     def copy_selected(self):
@@ -64,12 +77,39 @@ class ProjectMixin:
         self.statusBar().showMessage("Плашку вставлено", 2000)
 
     def clear_all_placements(self):
-        if not self.project.placements: return
+        """Лише поточне відео (таймлайн, меню, менша кнопка в пачці)."""
+        n = len(self.project.placements)
+        if not n: return
         self.push_undo()
         self.project.placements.clear()
         self.selected_id = None
-        self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage("Усі плашки видалено (Ctrl+Z щоб повернути)", 2500)
+        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        self.statusBar().showMessage(f"Видалено {n} плашок на цьому відео. Ctrl+Z — відновити", 4000)
+
+    def on_clear_pls_clicked(self):
+        """Велика кнопка: у пачці — усі відео, інакше — поточне."""
+        if len(self._video_queue) > 1:
+            self.clear_placements_all_videos()
+        else:
+            self.clear_all_placements()
+
+    def clear_placements_all_videos(self, confirm: bool = True):
+        snap = self._queue_snapshot()
+        counts = {k: len(v) for k, v in snap.items() if v and k in self._video_queue}
+        n, m = sum(counts.values()), len(counts)
+        if not n:
+            self.statusBar().showMessage("На відео пачки немає плашок", 2500); return
+        if confirm and not ask_confirm(self, "Видалити плашки",
+                                       f"Видалити плашки на всіх {len(self._video_queue)} відео?\n"
+                                       f"Це {n} плашок. Ctrl+Z — відновити."):
+            return
+        self.push_undo(batch=True)
+        for path in self._video_queue:
+            if path in self._queue_placements:
+                self._queue_placements[path] = []
+        self.project.placements = []; self.selected_id = None
+        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        self.statusBar().showMessage(f"Видалено {n} плашок на {m} відео. Ctrl+Z — відновити", 5000)
 
     def profile_of(self, pid): return self.library.profiles.get(pid)
 

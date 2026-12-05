@@ -282,9 +282,14 @@ class BuildMixin:
         tl_wlay = QVBoxLayout(self.tl_wrap); tl_wlay.setContentsMargins(0, 0, 0, 0); tl_wlay.setSpacing(4)
         tl_hdr = QHBoxLayout(); tl_hdr.setSpacing(6)
         lbl_tl_h = QLabel("ТАЙМЛАЙН (Ctrl+C / Ctrl+V / Delete)"); lbl_tl_h.setObjectName("dim")
-        b_clear_pls = QPushButton("Видалити всі плашки"); b_clear_pls.setIcon(ico_trash()); b_clear_pls.setObjectName("danger_soft")
-        b_clear_pls.clicked.connect(self.clear_all_placements)
-        tl_hdr.addWidget(lbl_tl_h); tl_hdr.addStretch(1); tl_hdr.addWidget(b_clear_pls)
+        # одне відео: велика кнопка чистить його; пачка: велика — усі відео пачки, менша поруч — лише це відео
+        self.btn_clear_pls = QPushButton("Видалити всі плашки"); self.btn_clear_pls.setIcon(ico_trash())
+        self.btn_clear_pls.setObjectName("danger_soft")
+        self.btn_clear_pls.clicked.connect(self.on_clear_pls_clicked)
+        self.btn_clear_cur = QPushButton("Видалити плашки на цьому відео"); self.btn_clear_cur.setObjectName("danger_soft_sm")
+        self.btn_clear_cur.setToolTip("Прибрати плашки лише з поточного відео пачки (Ctrl+Z — відновити)")
+        self.btn_clear_cur.clicked.connect(self.clear_all_placements); self.btn_clear_cur.hide()
+        tl_hdr.addWidget(lbl_tl_h); tl_hdr.addStretch(1); tl_hdr.addWidget(self.btn_clear_cur); tl_hdr.addWidget(self.btn_clear_pls)
         lbl_tl_h.setText("ТАЙМЛАЙН · Ctrl+C / Ctrl+V / Delete")
         tl_wlay.addLayout(tl_hdr)
 

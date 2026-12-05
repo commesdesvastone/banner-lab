@@ -135,6 +135,10 @@ class QueueMixin:
         self.queue_list.setCurrentRow(cur)
         self.queue_list.setFixedHeight(min(236, 8 + 58 * len(items)))
         self.queue_list.blockSignals(False)
+        self.btn_clear_cur.setVisible(has_q)
+        self.btn_clear_pls.setText(f"Видалити плашки на всіх відео ({n})" if has_q else "Видалити всі плашки")
+        self.btn_clear_pls.setToolTip("Прибрати плашки з усіх відео пачки (Ctrl+Z — відновити)" if has_q else
+                                      "Прибрати всі плашки з цього відео (Ctrl+Z — відновити)")
         self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
         self.btn_q_next.setEnabled(has_q and self._queue_idx < n - 1)
 

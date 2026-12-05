@@ -267,4 +267,39 @@ assert abs(ds.value() - 8.1) < 0.05 and "обмежено" in dlg.lbl_dur_hint.t
 assert dlg.dur_field.b_max.isVisibleTo(dlg.dur_field) and dict(dlg.dur_field.presets)[8.0].isEnabled()
 dlg.reject()
 print("[OK] autofill duration field clamps too")
+# --- пачка з 2 відео: велика кнопка — плашки на всіх відео, менша — лише на цьому; один Ctrl+Z повертає все
+import shutil
+MAIN2 = os.path.join(TMP, "main2.mp4"); shutil.copy(MAIN, MAIN2)
+w.set_video_queue([MAIN, MAIN2]); app.processEvents()
+for _ in range(20): app.processEvents(); QTest.qWait(20)
+assert w.btn_clear_cur.isVisible() and "на всіх відео" in w.btn_clear_pls.text()
+mk = lambda s_, m_, cx_: Placement(profile_id=prof.id, start=s_, duration=1.5, mode=m_, cx=cx_, cy=0.3, scale=0.4, fade_in=0.2)
+w.project.placements = [mk(1.0, OVERLAY, 0.2), mk(4.0, OVERLAY, 0.7)]
+w._queue_placements[MAIN2] = [mk(2.0, OVERLAY, 0.4)]
+w.refresh_all(); w._refresh_queue_ui()
+dump = lambda pls: [x.__dict__.copy() for x in pls]
+before_cur, before_2 = dump(w.project.placements), dump(w._queue_placements[MAIN2])
+asked = []; mp.ask_confirm = lambda *a_: (asked.append(a_[2]), True)[1]
+w.btn_clear_pls.click(); app.processEvents()
+print("batch clear:", len(asked), w.statusBar().currentMessage().encode("unicode_escape")[:40])
+assert asked and "всіх 2 відео" in asked[0]
+assert w.project.placements == [] and w._queue_placements[MAIN2] == []
+assert "Видалено 3 плашок на 2 відео" in w.statusBar().currentMessage()
+w.undo(); app.processEvents()
+assert dump(w.project.placements) == before_cur and dump(w._queue_placements[MAIN2]) == before_2, "Ctrl+Z повертає обидва таймлайни"
+w.redo(); assert w.project.placements == [] and w._queue_placements[MAIN2] == [], "Ctrl+Y видаляє знову"
+w.undo(); assert dump(w.project.placements) == before_cur and dump(w._queue_placements[MAIN2]) == before_2
+# менша кнопка — лише поточне відео
+w.btn_clear_cur.click(); app.processEvents()
+assert w.project.placements == [] and dump(w._queue_placements[MAIN2]) == before_2
+w.undo(); assert dump(w.project.placements) == before_cur
+# undo після переходу на інше відео пачки теж повертає правильні таймлайни
+w.btn_clear_pls.click(); app.processEvents(); w.step_queue(1); app.processEvents()
+assert w.orig_video == MAIN2 and w.project.placements == []
+w.undo(); app.processEvents()
+assert dump(w.project.placements) == before_2 and dump(w._queue_placements[MAIN]) == before_cur
+# одне відео: лише велика кнопка, як раніше
+w.clear_queue(); w._refresh_queue_ui(); app.processEvents()
+assert not w.btn_clear_cur.isVisible() and w.btn_clear_pls.text() == "Видалити всі плашки"
+print("[OK] batch: delete banners on all videos / this video, one Ctrl+Z restores every timeline")
 os._exit(0)
