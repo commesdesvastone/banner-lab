@@ -1,0 +1,509 @@
+"""Побудова інтерфейсу: шапка, панелі, прев'ю, інспектор.
+(Частина MainWindow; методи працюють з тим самим self.)"""
+import os
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QPen, QIcon, QPixmap, QPainter, QBrush
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
+                               QListWidget, QPushButton, QLabel, QComboBox, QSpinBox, QCheckBox, QSlider, QScrollArea, QFormLayout, QToolButton, QFrame,
+                               QLineEdit, QTabWidget, QMenu, QGraphicsDropShadowEffect, QSizePolicy)
+
+from core.models import PAUSE, OVERLAY
+from .timeline import TimelineWidget
+from core.updater import APP_VERSION
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_wand, ico_info
+from .common import spin, ProfileListWidget, VideoDropOverlay
+
+
+class BuildMixin:
+    @staticmethod
+    def _play_icon(playing: bool) -> QIcon:
+        from PySide6.QtCore import QPointF
+        pm = QPixmap(48, 48); pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QBrush(QColor("#0c0b10"))); p.setPen(Qt.PenStyle.NoPen)
+        if playing:
+            p.drawRoundedRect(15, 13, 6, 22, 2, 2)
+            p.drawRoundedRect(27, 13, 6, 22, 2, 2)
+        else:
+            p.drawPolygon([QPointF(18, 13), QPointF(18, 35), QPointF(36, 24)])
+        p.end(); return QIcon(pm)
+
+    @staticmethod
+    def _speaker_pixmap() -> QPixmap:
+        from PySide6.QtCore import QPointF
+        pm = QPixmap(20, 20); pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QBrush(QColor("#8b8798"))); p.setPen(Qt.PenStyle.NoPen)
+        p.drawPolygon([QPointF(3, 8), QPointF(7, 8), QPointF(11, 4), QPointF(11, 16), QPointF(7, 12), QPointF(3, 12)])
+        p.setBrush(Qt.BrushStyle.NoBrush); p.setPen(QPen(QColor("#8b8798"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(11, 6, 5, 8, -45 * 16, 90 * 16)
+        p.end(); return pm
+
+    def build_ui(self):
+        root = QWidget()
+        root_lay = QVBoxLayout(root)
+        root_lay.setContentsMargins(14, 10, 14, 8)
+        root_lay.setSpacing(8)
+
+        # --- 1. Шапка ---
+        nav_top = QHBoxLayout(); nav_top.setSpacing(8)
+        self.logo_icon = QLabel()
+        self.logo_icon.setFixedSize(28, 28)
+        _logo_png = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "banner_lab.png")
+        if os.path.exists(_logo_png):
+            _lpm = QPixmap(_logo_png).scaled(28, 28, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.logo_icon.setPixmap(_lpm)
+        else:
+            self.logo_icon.setPixmap(self.windowIcon().pixmap(28, 28))
+        nav_top.addWidget(self.logo_icon)
+
+        self.logo = QLabel("BANNER <span style='color:#ff2e63;'>LAB</span>")
+        self.logo.setObjectName("logo")
+        glow = QGraphicsDropShadowEffect(self.logo)
+        glow.setBlurRadius(20); glow.setOffset(0, 0); glow.setColor(QColor(255, 46, 99, 185))
+        self.logo.setGraphicsEffect(glow)
+        nav_top.addWidget(self.logo)
+        _sep = QFrame(); _sep.setFixedSize(1, 20); _sep.setStyleSheet("background:#2a2633;")
+        nav_top.addWidget(_sep)
+        self.lbl_projname = QLabel("Новий проєкт"); self.lbl_projname.setObjectName("projname")
+        self.lbl_saved = QLabel(""); self.lbl_saved.setObjectName("saved")
+        nav_top.addWidget(self.lbl_projname); nav_top.addWidget(self.lbl_saved)
+
+        nav_top.addStretch(1)
+
+        self.btn_undo = QPushButton(); self.btn_undo.setIcon(ico_undo(False)); self.btn_undo.setObjectName("ghost"); self.btn_undo.setToolTip("Скасувати (Ctrl+Z)")
+        self.btn_redo = QPushButton(); self.btn_redo.setIcon(ico_undo(True)); self.btn_redo.setObjectName("ghost"); self.btn_redo.setToolTip("Повторити (Ctrl+Y)")
+        self.btn_undo.clicked.connect(self.undo); self.btn_redo.clicked.connect(self.redo)
+        self.btn_undo.setEnabled(False); self.btn_redo.setEnabled(False)
+
+        self.btn_proj = QPushButton("Проєкт ▾"); self.btn_proj.setObjectName("ghost")
+        proj_menu = QMenu(self)
+        proj_menu.addAction("Відкрити відео…  (Ctrl+O)", self.open_video)
+        proj_menu.addAction("Додати пачку відео…", self.open_video_batch)
+        proj_menu.addSeparator()
+        proj_menu.addAction("Відкрити проєкт…", self.open_project)
+        proj_menu.addAction("Зберегти проєкт (Ctrl+S)", self.save_project)
+        proj_menu.addAction("Зберегти як…", lambda: self.save_project(True))
+        proj_menu.addSeparator()
+        proj_menu.addAction("Окреме вікно прев'ю плашки…", self.open_banner_placement_preview)
+        self.act_compact = proj_menu.addAction("Компактний режим  (Ctrl+M)"); self.act_compact.setCheckable(True)
+        self.act_fast = proj_menu.addAction("Швидке прев'ю (легкі проксі)"); self.act_fast.setCheckable(True)
+        self.act_smart = proj_menu.addAction("Smart Copy під час експорту"); self.act_smart.setCheckable(True)
+        proj_menu.addSeparator()
+        proj_menu.addAction("Перевірити оновлення…", self.open_updater)
+        proj_menu.addAction("Зберегти звіт про помилку…", self.save_error_report)
+        proj_menu.addAction("Відкрити папку журналів", self.open_log_folder)
+        self.btn_proj.setMenu(proj_menu)
+        self.btn_proj.setText("Меню ▾")
+
+        self.btn_compact = QPushButton("Компакт"); self.btn_compact.setIcon(ico_compact()); self.btn_compact.setObjectName("ghost"); self.btn_compact.setCheckable(True)
+        self.btn_compact.setToolTip("Компактний режим (Ctrl+M)"); self.btn_compact.clicked.connect(self.toggle_compact)
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.btn_compact.click)
+
+        self.btn_exit_compact = QPushButton("Звичайний"); self.btn_exit_compact.setIcon(ico_compact()); self.btn_exit_compact.setObjectName("ghost")
+        self.btn_exit_compact.clicked.connect(self.btn_compact.click); self.btn_exit_compact.hide()
+
+        self.btn_update = QPushButton("Оновити"); self.btn_update.setIcon(ico_update("#544f63")); self.btn_update.setObjectName("ghost")
+        self.btn_update.setEnabled(False)
+        self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: Проєкт ▾")
+        self.btn_update.clicked.connect(self.open_updater)
+
+        self.btn_autofill = QPushButton("Автозаповнення"); self.btn_autofill.setIcon(ico_wand("#d8d4e2"))
+        self.btn_autofill.setToolTip("Розставити вибрану плашку по всьому відео (у паузах мовлення)")
+        self.btn_autofill.clicked.connect(self.add_placement)
+        b_exp = QPushButton("Експорт MP4"); b_exp.setIcon(ico_export("#ffffff")); b_exp.setObjectName("primary")
+        b_exp.setToolTip("Експортувати поточне відео або всю пачку (Ctrl+E)"); b_exp.clicked.connect(self.export_video)
+
+        self.btn_export = b_exp
+        for w_ in (self.btn_undo, self.btn_redo, self.btn_proj, self.btn_update, self.btn_compact, self.btn_exit_compact, self.btn_autofill, b_exp):
+            nav_top.addWidget(w_)
+        self.btn_compact.setVisible(False)      # перемикач — у «Меню ▾» і Ctrl+M
+        self.btn_update.setVisible(False)       # показується лише коли є оновлення
+        self.act_compact.triggered.connect(lambda: self.btn_compact.click())
+        root_lay.addLayout(nav_top)
+
+        # --- Окрема зрозуміла панель черги відео (видима лише коли завантажено 2+ відео) ---
+        self.queue_bar = QFrame(); self.queue_bar.setObjectName("pillbar")
+        qb = QHBoxLayout(self.queue_bar); qb.setContentsMargins(10, 4, 10, 4); qb.setSpacing(8)
+        self.btn_q_prev = QPushButton("◀ Попереднє"); self.btn_q_prev.setObjectName("ghost"); self.btn_q_prev.clicked.connect(lambda: self.step_queue(-1))
+        self.lbl_queue = QLabel(""); self.lbl_queue.setObjectName("title")
+        self.btn_q_next = QPushButton("Наступне ▶"); self.btn_q_next.setObjectName("ghost"); self.btn_q_next.clicked.connect(lambda: self.step_queue(1))
+        b_q_clear = QPushButton("✕ Закрити чергу"); b_q_clear.setObjectName("ghost"); b_q_clear.clicked.connect(self.clear_queue)
+        qb.addWidget(self.btn_q_prev); qb.addStretch(1); qb.addWidget(self.lbl_queue); qb.addStretch(1); qb.addWidget(self.btn_q_next); qb.addWidget(b_q_clear)
+        self.queue_bar.hide()
+        root_lay.addWidget(self.queue_bar)
+
+        # --- 2. Основна зона ---
+        body = QHBoxLayout(); body.setSpacing(12)
+
+        # Ліва картка профілів
+        self.left_card = QFrame(); self.left_card.setObjectName("card"); self.left_card.setMinimumWidth(210); self.left_card.setMaximumWidth(270)
+        lcl = QVBoxLayout(self.left_card); lcl.setContentsMargins(10, 10, 10, 10); lcl.setSpacing(6)
+        self.left_panel = QWidget()
+        lv = QVBoxLayout(self.left_panel); lv.setContentsMargins(0, 8, 0, 0); lv.setSpacing(7)
+        def _sec(title, tip, fn):
+            row = QHBoxLayout(); row.setSpacing(4)
+            lbl = QLabel(title); lbl.setObjectName("h")
+            b = QPushButton("+"); b.setObjectName("plus"); b.setFixedSize(24, 24); b.setToolTip(tip); b.clicked.connect(fn)
+            b.setAccessibleName(tip)
+            row.addWidget(lbl, 1); row.addWidget(b)
+            return row, lbl, b
+        q_row, self.lbl_queue_h, self.btn_q_add = _sec("ЧЕРГА ВІДЕО", "Додати відео в чергу", self.add_videos_to_queue)
+        lv.addLayout(q_row)
+        self.queue_list = QListWidget(); self.queue_list.setObjectName("queue")
+        self.queue_list.setIconSize(QSize(28, 48)); self.queue_list.setMaximumHeight(236)
+        self.queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle); self.queue_list.setWordWrap(False)
+        self.queue_list.itemClicked.connect(lambda it: self.step_queue(self.queue_list.row(it) - self._queue_idx))
+        lv.addWidget(self.queue_list)
+        self.lbl_queue_h.hide(); self.queue_list.hide(); self.btn_q_add.hide()
+        p_row, self.lbl_prof_h, _b = _sec("БІБЛІОТЕКА ПЛАШОК", "Новий профіль плашки", self.new_profile)
+        lv.addLayout(p_row)
+        self.profile_list = ProfileListWidget(self)
+        self.profile_list.setObjectName("library")
+        self.profile_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.profile_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.profile_list.setMovement(QListWidget.Movement.Static)
+        self.profile_list.setIconSize(QSize(96, 64)); self.profile_list.setGridSize(QSize(112, 122))
+        self.profile_list.setWordWrap(True); self.profile_list.setSpacing(2)
+        self.profile_list.currentItemChanged.connect(self.on_profile_selected)
+        self.profile_list.itemDoubleClicked.connect(lambda it: None if self._is_add_tile(it) else self.add_placement())
+        self.profile_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.profile_list.customContextMenuRequested.connect(self.on_profile_context_menu)
+        lv.addWidget(self.profile_list, 1)
+
+        b_add = QPushButton("➜ Додати на відео"); b_add.setObjectName("accent_soft"); b_add.clicked.connect(self.add_placement)
+        b_add.setToolTip("Додати вибрану плашку на відео (або двічі клацніть картку)")
+        lv.addWidget(b_add)
+
+        lbl_p_hint = QLabel("Двічі клацніть картку — додати · ПКМ — дії")
+        lbl_p_hint.setObjectName("dim"); lbl_p_hint.setWordWrap(True); lv.addWidget(lbl_p_hint)
+
+        lcl.addWidget(self.left_panel, 1)
+        body.addWidget(self.left_card)
+
+        # Центр: Вертикальний телефонний фрейм 9:16
+        center_col = QVBoxLayout(); center_col.setSpacing(8)
+
+        phone_wrap = QHBoxLayout(); phone_wrap.addStretch(1)
+        self.phone_frame = QFrame(); self.phone_frame.setObjectName("stage")
+        self.phone_frame.setMinimumWidth(392); self.phone_frame.setMaximumWidth(540)
+        pf_lay = QVBoxLayout(self.phone_frame); pf_lay.setContentsMargins(8, 8, 8, 8); pf_lay.setSpacing(6)
+
+        pf_top = QHBoxLayout(); pf_top.setSpacing(4)
+        self.lbl_video_title = QLabel("")
+        self.lbl_video_title.setObjectName("title")
+        self.lbl_video_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_info = QLabel(""); self.lbl_info.setObjectName("dim")
+        self.btn_safe_zone = QPushButton("Safe-Zone"); self.btn_safe_zone.setObjectName("ghost"); self.btn_safe_zone.setCheckable(True)
+        self.btn_safe_zone.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_safe_zone.setToolTip("Сітка безпечних зон TikTok / Reels (лише для прев'ю)")
+        self.btn_safe_zone.toggled.connect(self.toggle_safe_zone)
+        self.btn_tl_toggle = QPushButton("Таймлайн ▾"); self.btn_tl_toggle.setObjectName("ghost"); self.btn_tl_toggle.setCheckable(True)
+        self.btn_tl_toggle.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_tl_toggle.setToolTip("Показати/сховати детальний таймлайн")
+        self.btn_tl_toggle.toggled.connect(self.toggle_timeline)
+        self.btn_clear_v = QPushButton("✕"); self.btn_clear_v.setObjectName("danger_soft")
+        self.btn_clear_v.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_clear_v.setToolTip("Прибрати відео"); self.btn_clear_v.clicked.connect(self.clear_video); self.btn_clear_v.setEnabled(False)
+        # Інструменти прев'ю — колонкою праворуч від кадру (як у макеті); назва відео — у черзі зліва
+        self.lbl_video_title.hide(); self.lbl_info.hide()
+        self.btn_tl_toggle.setParent(self.phone_frame); self.btn_tl_toggle.hide()   # таймлайн тепер завжди видимий
+        self.btn_fit = QPushButton("Fit"); self.btn_fit.setObjectName("tool"); self.btn_fit.setToolTip("Вписати кадр у вікно")
+        self.btn_fit.clicked.connect(lambda: self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+                                     if not self.scene.sceneRect().isEmpty() else None)
+        for _b in (self.btn_safe_zone, self.btn_clear_v):
+            _b.setObjectName("tool")
+        self.btn_safe_zone.setText("Safe-zone"); self.btn_clear_v.setText("Прибрати")
+        self.tools_col = QVBoxLayout(); self.tools_col.setSpacing(6)
+        for _b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
+            _b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed); self.tools_col.addWidget(_b)
+        self.tools_col.addStretch(1)
+
+        view_wrap = QWidget(); vw_lay = QGridLayout(view_wrap); vw_lay.setContentsMargins(0, 0, 0, 0)
+        from .start_panel import StartPanel
+        self.empty_drop_lbl = StartPanel(self)      # стартовий екран, поки відео не завантажено
+        self.drop_overlay = VideoDropOverlay(view_wrap)
+        vw_lay.addWidget(self.view, 0, 0)
+        vw_lay.addWidget(self.empty_drop_lbl, 0, 0)
+        vw_lay.addWidget(self.drop_overlay, 0, 0)
+        self.pause_badge = QLabel("", view_wrap); self.pause_badge.setObjectName("badge")
+        self.pause_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.pause_badge.move(10, 10); self.pause_badge.hide()
+        pf_lay.addWidget(view_wrap, 1)
+
+        self.seek_slider = QSlider(Qt.Orientation.Horizontal); self.seek_slider.setRange(0, 1000)
+        self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_slider_scrubbing", True))
+        self.seek_slider.sliderMoved.connect(lambda v: self.seek((v / 1000.0) * self.duration(), throttle=True) if self.info else None)
+        self.seek_slider.sliderReleased.connect(self._on_slider_released)
+        pf_lay.addWidget(self.seek_slider)
+
+        tr = QHBoxLayout(); tr.setSpacing(6)
+        self._ico_play = self._play_icon(False)
+        self._ico_pause = self._play_icon(True)
+        self.btn_play = QPushButton(""); self.btn_play.setObjectName("play"); self.btn_play.setFixedSize(32, 32)
+        self.btn_play.setIcon(self._ico_play); self.btn_play.setIconSize(QSize(20, 20))
+        self.btn_play.clicked.connect(self.toggle_play)
+        self.ed_time = QLineEdit("00:00.00"); self.ed_time.setObjectName("time"); self.ed_time.setFixedWidth(92); self.ed_time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.ed_time.returnPressed.connect(self.goto_time)
+        self.lbl_total = QLabel("/ 00:00.00"); self.lbl_total.setObjectName("dim")
+        self.lbl_total.setMinimumWidth(78); self.ed_time.setMinimumWidth(92)
+        self.ed_time.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.lbl_total.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        QShortcut(QKeySequence("Ctrl+G"), self, activated=lambda: (self.ed_time.setFocus(), self.ed_time.selectAll()))
+        self.vol = QSlider(Qt.Orientation.Horizontal); self.vol.setRange(0, 100); self.vol.setValue(80); self.vol.setFixedWidth(48)
+        self.vol.valueChanged.connect(lambda v: self.main_audio.setVolume(v / 100)); self.main_audio.setVolume(.8)
+        lbl_spk = QLabel(); lbl_spk.setPixmap(self._speaker_pixmap())
+        self.btn_prev_pl = QPushButton("|◀"); self.btn_prev_pl.setObjectName("ghost"); self.btn_prev_pl.setToolTip("До попередньої плашки")
+        self.btn_next_pl = QPushButton("▶|"); self.btn_next_pl.setObjectName("ghost"); self.btn_next_pl.setToolTip("До наступної плашки")
+        self.btn_prev_pl.setAccessibleName("До попередньої плашки"); self.btn_next_pl.setAccessibleName("До наступної плашки")
+        self.btn_prev_pl.clicked.connect(lambda: self.jump_placement(-1)); self.btn_next_pl.clicked.connect(lambda: self.jump_placement(1))
+        self.btn_play.setFixedSize(38, 38); self.btn_play.setStyleSheet("border-radius:19px;"); self.btn_play.setAccessibleName("Відтворити / пауза")
+        tr.addStretch(1); tr.addWidget(self.btn_prev_pl); tr.addWidget(self.btn_play); tr.addWidget(self.btn_next_pl)
+        tr.addSpacing(8); tr.addWidget(self.ed_time); tr.addWidget(self.lbl_total)
+        tr.addStretch(1); tr.addWidget(lbl_spk); tr.addWidget(self.vol)
+        pf_lay.addLayout(tr)
+
+        phone_wrap.addWidget(self.phone_frame, 1)
+        phone_wrap.addLayout(self.tools_col)
+        phone_wrap.addStretch(1)
+        center_col.addLayout(phone_wrap, 1)
+
+        # Таймлайн (з кнопкою очищення всіх плашок)
+        self.tl_wrap = QWidget()
+        tl_wlay = QVBoxLayout(self.tl_wrap); tl_wlay.setContentsMargins(0, 0, 0, 0); tl_wlay.setSpacing(4)
+        tl_hdr = QHBoxLayout(); tl_hdr.setSpacing(6)
+        lbl_tl_h = QLabel("ТАЙМЛАЙН (Ctrl+C / Ctrl+V / Delete)"); lbl_tl_h.setObjectName("dim")
+        b_clear_pls = QPushButton("Видалити всі плашки"); b_clear_pls.setIcon(ico_trash()); b_clear_pls.setObjectName("danger_soft")
+        b_clear_pls.clicked.connect(self.clear_all_placements)
+        tl_hdr.addWidget(lbl_tl_h); tl_hdr.addStretch(1); tl_hdr.addWidget(b_clear_pls)
+        lbl_tl_h.setText("ТАЙМЛАЙН · Ctrl+C / Ctrl+V / Delete")
+        tl_wlay.addLayout(tl_hdr)
+
+        self.timeline = TimelineWidget(self.editor_ctx)
+        self.timeline.undoSnapshotRequested.connect(self.push_undo)
+        self.timeline.set_compact(True)
+        self.timeline.seekRequested.connect(lambda t: self.seek(t, throttle=True))
+        self.timeline.scrubFinished.connect(lambda t: self.seek(t, throttle=False))
+        self.timeline.selectionChanged.connect(self.select_placement)
+        self.timeline.edited.connect(self.on_timeline_edit); self.timeline.editFinished.connect(self.mark_dirty)
+        self.timeline.deleteRequested.connect(self.delete_placement); self.timeline.duplicateRequested.connect(self.duplicate_placement)
+        self.timeline.videoRemoveRequested.connect(self.clear_video)
+        self.timeline.copyRequested.connect(self.copy_placement)
+        self.timeline.pasteRequested.connect(self.paste_placement)
+        self.timeline.clearAllRequested.connect(self.clear_all_placements)
+        self.tl_scroll = QScrollArea(); self.tl_scroll.setWidget(self.timeline); self.tl_scroll.setWidgetResizable(True)
+        self.tl_scroll.setFrameShape(QFrame.Shape.NoFrame); self.tl_scroll.setFixedHeight(118)
+        tl_wlay.addWidget(self.tl_scroll)
+        self._tl_parent_layout = root_lay
+
+        body.addLayout(center_col, 1)
+
+        # Права картка параметрів (адаптивна ширина для ноутбуків і великих моніторів)
+        self.right_card = QFrame(); self.right_card.setObjectName("card")
+        self.right_card.setMinimumWidth(285); self.right_card.setMaximumWidth(350)
+        rc_lay = QVBoxLayout(self.right_card); rc_lay.setContentsMargins(12, 10, 12, 10); rc_lay.setSpacing(6)
+        self.right_panel = self.build_inspector()
+        self.compact_tabs = QTabWidget(); self.compact_tabs.hide()
+        rc_lay.addWidget(self.right_panel, 1)
+        rc_lay.addWidget(self.compact_tabs, 1)
+
+        self.k_fast = QCheckBox("Швидке прев'ю (легкі проксі)"); self.k_fast.setChecked(True)
+        self.k_fast.toggled.connect(self.on_fast_toggled)
+        rc_lay.addWidget(self.k_fast)
+        self.k_smart = QCheckBox("Smart Copy (копіювати чисті ділянки)"); self.k_smart.setChecked(bool(self._ui_state.get("smart_copy", True)))
+        self.k_smart.setToolTip("Ділянки без плашок копіюються без перекодування: швидше і без втрати якості.\n"
+                                "Вимкніть, якщо якийсь плеєр погано відтворює результат.")
+        self.k_smart.toggled.connect(lambda _: self._save_state())
+        rc_lay.addWidget(self.k_smart)
+        self.k_fast.hide(); self.k_smart.hide()
+        self.act_fast.setChecked(self.k_fast.isChecked()); self.act_smart.setChecked(self.k_smart.isChecked())
+        self.act_fast.toggled.connect(self.k_fast.setChecked); self.act_smart.toggled.connect(self.k_smart.setChecked)
+        self.k_fast.toggled.connect(self.act_fast.setChecked); self.k_smart.toggled.connect(self.act_smart.setChecked)
+
+        body.addWidget(self.right_card)
+        root_lay.addLayout(body, 1)
+        root_lay.addWidget(self.tl_wrap)
+        self.setCentralWidget(root)
+
+    def build_inspector(self):
+        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(6, 4, 6, 4); v.setSpacing(6)
+
+        self.param_info_box = QFrame()
+        self.param_info_box.setStyleSheet("QFrame { background:#17151e; border:0; border-radius:8px; }")
+        pil = QHBoxLayout(self.param_info_box); pil.setContentsMargins(9, 7, 9, 7); pil.setSpacing(8)
+        pil_ico = QLabel(); pil_ico.setPixmap(ico_info("#ff5c85").pixmap(18, 18)); pil_ico.setFixedSize(18, 18)
+        self.lbl_param_info = QLabel("Натисніть <b style='color:#ff5c85;'>Додати →</b> на профілі, щоб додати плашку.")
+        self.lbl_param_info.setWordWrap(True)
+        self.lbl_param_info.setStyleSheet("color:#d6d3e0; font-size:12px; border:0; background:transparent;")
+        pil.addWidget(pil_ico, 0, Qt.AlignmentFlag.AlignTop); pil.addWidget(self.lbl_param_info, 1)
+        v.addWidget(self.param_info_box)
+
+        self.g_place = QWidget(); f = QFormLayout(self.g_place); f.setContentsMargins(0, 0, 0, 0); f.setSpacing(5)
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft); f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.c_mode = QComboBox(); self.c_mode.addItem("A · Pause Banner", PAUSE); self.c_mode.addItem("B · Overlay Banner", OVERLAY)
+        self.c_prof = QComboBox()
+        from .common import TimeSpin, segmented
+        self.s_start, self.s_dur = TimeSpin(0, 36000, 0.1), spin(0.1, 36000, 0.5, 2, " с")
+        # Режим — два перемикачі замість списку (список лишається прихованим джерелом значення)
+        self.seg_mode, self._set_seg_mode = segmented([("Pause", 0), ("Overlay", 1)],
+                                                      lambda i: self.c_mode.setCurrentIndex(i), obj="segbig")
+        self.c_mode.setParent(self.seg_mode); self.c_mode.hide()
+        self.c_mode.currentIndexChanged.connect(lambda i: self._set_seg_mode(i))
+        self._set_seg_mode(0)
+        self.k_audio = QCheckBox("Звук банера")
+        self.s_x, self.s_y = spin(0, 100, 1, 1, " %"), spin(0, 100, 1, 1, " %")
+        self.s_scale = spin(2, 300, 1, 1, " %")
+        self.s_rot = spin(-180, 180, 1, 1, "°")
+
+        # Позиція: міні-сітка 3×3 (клік — поставити в цю точку) + точні X / Y
+        grid_w = QWidget(); gl = QGridLayout(grid_w); gl.setContentsMargins(0, 0, 0, 0); gl.setSpacing(3)
+        self._pos_cells = []
+        for r_, cy in enumerate((0.15, 0.5, 0.85)):
+            for c_, cx in enumerate((0.15, 0.5, 0.85)):
+                cell = QPushButton(""); cell.setObjectName("cell"); cell.setFixedSize(20, 18); cell.setCheckable(True)
+                cell.setToolTip(f"X {cx * 100:.0f}% · Y {cy * 100:.0f}%")
+                cell.clicked.connect(lambda _=False, x=cx, y=cy: (self.s_x.setValue(x * 100), self.s_y.setValue(y * 100),
+                                                                 self._sync_pos_cells()))
+                gl.addWidget(cell, r_, c_); self._pos_cells.append((cell, cx, cy))
+        self.s_x.valueChanged.connect(lambda _: self._sync_pos_cells()); self.s_y.valueChanged.connect(lambda _: self._sync_pos_cells())
+        pos_row = QWidget(); ph = QHBoxLayout(pos_row); ph.setContentsMargins(0, 0, 0, 0); ph.setSpacing(8)
+        xy = QWidget(); xyl = QGridLayout(xy); xyl.setContentsMargins(0, 0, 0, 0); xyl.setSpacing(4)
+        xyl.addWidget(QLabel("X"), 0, 0); xyl.addWidget(self.s_x, 0, 1); xyl.addWidget(QLabel("Y"), 0, 2); xyl.addWidget(self.s_y, 0, 3)
+        xyl.addWidget(QLabel("⤢"), 1, 0); xyl.addWidget(self.s_scale, 1, 1); xyl.addWidget(QLabel("∠"), 1, 2); xyl.addWidget(self.s_rot, 1, 3)
+        ph.addWidget(grid_w, 0, Qt.AlignmentFlag.AlignTop); ph.addWidget(xy, 1)
+        self.s_scale.setToolTip("Розмір плашки (% ширини кадру)"); self.s_rot.setToolTip("Поворот")
+
+        times = QWidget(); self._times_w = times; tg = QGridLayout(times); tg.setContentsMargins(0, 0, 0, 0); tg.setHorizontalSpacing(8); tg.setVerticalSpacing(2)
+        l1 = QLabel("Старт"); l1.setObjectName("dim"); l2 = QLabel("Довжина"); l2.setObjectName("dim")
+        tg.addWidget(l1, 0, 0); tg.addWidget(l2, 0, 1); tg.addWidget(self.s_start, 1, 0); tg.addWidget(self.s_dur, 1, 1)
+
+        f.addRow(self.seg_mode)
+        f.addRow("Профіль:", self.c_prof); self._form_place = f
+        f.addRow(times)
+        f.addRow(self.k_audio)
+        lp = QLabel("ПОЗИЦІЯ"); lp.setObjectName("h"); f.addRow(lp)
+        f.addRow(pos_row)
+
+        self.b_edit_ban = QPushButton("Обрізка та швидкість…"); self.b_edit_ban.setIcon(ico_trim())
+        self.b_edit_ban.setObjectName("accent_soft")
+        self.b_edit_ban.setMinimumWidth(0)
+        self.b_edit_ban.clicked.connect(self.open_banner_editor)
+        f.addRow(self.b_edit_ban)
+        fp = f
+        # --- вкладка «Ефекти» ---
+        self.g_fx = QWidget(); f = QFormLayout(self.g_fx); f.setContentsMargins(0, 0, 0, 0); f.setSpacing(6)
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft); f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+
+        self.c_anim = QComboBox()
+        self.c_anim.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.c_anim.setMinimumContentsLength(10)
+        self.c_anim.addItem("Без анімації", "none")
+        self.c_anim.addItem("Плавне з'явлення (Fade)", "fade")
+        self.c_anim.addItem("Випливання (Slide-Up)", "slide_up")
+        self.c_anim.addItem("Зверху вниз (Slide-Down)", "slide_down")
+        self.c_anim.addItem("Легкий Pop-In", "pop")
+        self.s_anim_dur = spin(0.05, 2.0, 0.05, 2, " с")
+        self.chips_anim, self._set_chips_anim = segmented(
+            [("Немає", 0), ("Fade", 1), ("Slide ↑", 2), ("Slide ↓", 3), ("Pop", 4)],
+            lambda i: self.c_anim.setCurrentIndex(i), obj="chip")
+        self.chips_anim.layout().setSpacing(4)
+        self.c_anim.setParent(self.chips_anim); self.c_anim.hide()
+        self.c_anim.currentIndexChanged.connect(lambda i: self._set_chips_anim(i))
+        self._set_chips_anim(0)
+        la = QLabel("АНІМАЦІЯ ПОЯВИ"); la.setObjectName("h"); f.addRow(la)
+        f.addRow(self.chips_anim)
+        f.addRow("Тривалість:", self.s_anim_dur)
+        ld = QLabel("ФОН ПІД ЧАС ПЛАШКИ"); ld.setObjectName("h"); f.addRow(ld)
+
+        self.sl_dim = QSlider(Qt.Orientation.Horizontal); self.sl_dim.setRange(0, 80); self.sl_dim.setMinimumWidth(60)
+        self.sb_dim = QSpinBox(); self.sb_dim.setRange(0, 80); self.sb_dim.setSuffix(" %"); self.sb_dim.setFixedWidth(54)
+        self.s_dim_fade = spin(0.0, 2.0, 0.05, 2, " с")
+        dim_row = QWidget(); dh = QHBoxLayout(dim_row); dh.setContentsMargins(0, 0, 0, 0); dh.setSpacing(4)
+        dh.addWidget(self.sl_dim, 1); dh.addWidget(self.sb_dim)
+        f.addRow("Затемнення фону:", dim_row)
+        f.addRow("Перехід затемн.:", self.s_dim_fade)
+
+        self.k_bg_zoom = QCheckBox("Увімкнути")
+        self.k_bg_zoom.setToolTip("Плавне наближення замороженого фону під час Pause (Freeze-Frame Motion)")
+        self.s_bg_zoom = spin(1.0, 15.0, 0.5, 1, " %")
+        self.s_bg_zoom.setToolTip("Амплітуда мікро-зуму під час Pause")
+        f.addRow("Мікро-зум (Pause):", self._pair(self.k_bg_zoom, self.s_bg_zoom))
+
+        self.c_scope = QComboBox(); self.c_scope.addItem("Профіль (для всіх)", "profile"); self.c_scope.addItem("Лише ця поява", "placement")
+        self.s_fi, self.s_fo = spin(0, 10, 0.1, 2, " с"), spin(0, 10, 0.1, 2, " с")
+        lf = QLabel("ПЛАВНІСТЬ"); lf.setObjectName("h"); f.addRow(lf)
+        f.addRow("Fade In:", self.s_fi); f.addRow("Fade Out:", self.s_fo)
+        fp.insertRow(0, "Зміни для:", self.c_scope)
+        self.c_scope.currentIndexChanged.connect(lambda _: None if self._updating else self.refresh_inspector())
+        self.lbl_key_h = QLabel("ХРОМАКЕЙ"); self.lbl_key_h.setObjectName("h")
+        self.g_key = QWidget(); kv = QVBoxLayout(self.g_key); kv.setContentsMargins(0, 0, 0, 0); kv.setSpacing(5)
+        head = QHBoxLayout(); self.k_key = QCheckBox("Увімкнути"); self.k_key.setStyleSheet("font-weight:600")
+        self.b_reset = QToolButton(); self.b_reset.setText("⟲"); self.b_reset.setToolTip("Скинути хромакей")
+        head.addWidget(self.k_key); head.addStretch(); head.addWidget(self.b_reset); kv.addLayout(head)
+        pip = QHBoxLayout(); self.b_pip = QToolButton(); self.b_pip.setText("✎ Піпетка"); self.b_pip.setCheckable(True)
+        self.sw = QPushButton(); self.sw.setFixedSize(32, 22); self.sw.setEnabled(False); self.lbl_hex = QLabel("#00FF00")
+        pip.addWidget(self.b_pip); pip.addWidget(self.sw); pip.addWidget(self.lbl_hex); pip.addStretch(); kv.addLayout(pip)
+        self.b_ai_bg = QPushButton("Авто-фон (ШІ)"); self.b_ai_bg.setIcon(ico_wand()); self.b_ai_bg.setObjectName("accent_soft")
+        self.b_ai_bg.setToolTip("Автоматично прибрати будь-який задній фон (синій, зелений, складний) за допомогою ШІ")
+        self.b_ai_bg.clicked.connect(self.toggle_ai_bg)
+        kv.addWidget(self.b_ai_bg)
+        self.lbl_hint = QLabel("Тягніть банер у прев'ю (магніт до центру), коліщатко — розмір."); self.lbl_hint.setWordWrap(True); self.lbl_hint.setObjectName("dim")
+        kv.addWidget(self.lbl_hint)
+        self.sl_int, self.sb_int = self.slider_row(kv, "Інтенсивність"); self.sl_sh, self.sb_sh = self.slider_row(kv, "Тіні")
+
+        # --- три вкладки інспектора: Поява / Ключ / Ефекти ---
+        def page(*widgets):
+            pw = QWidget(); pl = QVBoxLayout(pw); pl.setContentsMargins(4, 2, 4, 2); pl.setSpacing(8)
+            for wd in widgets: pl.addWidget(wd)
+            pl.addStretch()
+            sc = QScrollArea(); sc.setWidget(pw); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.Shape.NoFrame)
+            sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            return sc
+        self.insp_tabs = QTabWidget(); self.insp_tabs.setObjectName("inspector"); self.insp_tabs.setDocumentMode(True)
+        self.insp_tabs.addTab(page(self.g_place), "Поява")
+        self.insp_tabs.addTab(page(self.lbl_key_h, self.g_key), "Ключ")
+        self.insp_tabs.addTab(page(self.g_fx), "Ефекти")
+        v.addWidget(self.insp_tabs, 1)
+
+        self.c_mode.currentIndexChanged.connect(lambda: self.set_placement_attr("mode", self.c_mode.currentData()))
+        self.c_prof.currentIndexChanged.connect(lambda: self.set_placement_attr("profile_id", self.c_prof.currentData()))
+        self.s_start.valueChanged.connect(lambda x: self.set_placement_attr("start", x)); self.s_dur.valueChanged.connect(lambda x: self.set_placement_attr("duration", x))
+        self.k_audio.toggled.connect(lambda x: self.set_placement_attr("audio", x))
+        self.s_fi.valueChanged.connect(lambda x: self.set_scoped("fade_in", x)); self.s_fo.valueChanged.connect(lambda x: self.set_scoped("fade_out", x))
+        self.s_x.valueChanged.connect(lambda x: self.set_scoped("cx", x / 100)); self.s_y.valueChanged.connect(lambda x: self.set_scoped("cy", x / 100))
+        self.s_scale.valueChanged.connect(lambda x: self.set_scoped("scale", x / 100)); self.s_rot.valueChanged.connect(lambda x: self.set_scoped("rotation", x))
+        self.c_anim.currentIndexChanged.connect(lambda: self.set_scoped("anim_type", self.c_anim.currentData()))
+        self.s_anim_dur.valueChanged.connect(lambda x: self.set_scoped("anim_dur", x))
+        self.sl_dim.valueChanged.connect(lambda x: self.set_scoped("bg_dim", x))
+        self.sb_dim.valueChanged.connect(lambda x: self.set_scoped("bg_dim", x))
+        self.s_dim_fade.valueChanged.connect(lambda x: self.set_scoped("bg_dim_fade", x))
+        self.k_bg_zoom.toggled.connect(lambda x: (self.set_scoped("bg_zoom", x), self.s_bg_zoom.setEnabled(x)))
+        self.s_bg_zoom.valueChanged.connect(lambda x: self.set_scoped("bg_zoom_pct", x))
+        self.k_key.toggled.connect(lambda x: self.set_profile_attr("key_enabled", x))
+        self.b_pip.toggled.connect(self.toggle_eyedrop); self.b_reset.clicked.connect(self.reset_key)
+        self.sl_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x)); self.sb_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x))
+        self.sl_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x)); self.sb_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x))
+
+        return w
+
+    def _sync_pos_cells(self):
+        """Підсвічує клітинку сітки 3×3, найближчу до поточної позиції."""
+        if not hasattr(self, "_pos_cells"):
+            return
+        x, y = self.s_x.value() / 100.0, self.s_y.value() / 100.0
+        best = min(self._pos_cells, key=lambda c: (c[1] - x) ** 2 + (c[2] - y) ** 2)
+        near = (best[1] - x) ** 2 + (best[2] - y) ** 2 < 0.004
+        for cell, _cx, _cy in self._pos_cells:
+            cell.setChecked(near and cell is best[0])
+
+    @staticmethod
+    def _pair(a, b):
+        w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(4)
+        h.addWidget(a); h.addWidget(b); return w
+
+    def slider_row(self, layout, title):
+        layout.addWidget(QLabel(title)); row = QHBoxLayout()
+        sl = QSlider(Qt.Orientation.Horizontal); sl.setRange(0, 100); sb = QSpinBox(); sb.setRange(0, 100); sb.setFixedWidth(52)
+        row.addWidget(sl, 1); row.addWidget(sb); layout.addLayout(row); return sl, sb
+

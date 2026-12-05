@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.ruff_cache/
+
+# FFmpeg (105 МБ, більше за ліміт GitHub 100 МБ) — ставить INSTALL.bat, у CI завантажується
+bin/
+
+# Збірка
+build/
+dist/
+*.spec
+
+# Локальне
+logs/
+installed_version.txt
+_backup_refactor/
+_backup_quality/
+.claude/settings.local.json

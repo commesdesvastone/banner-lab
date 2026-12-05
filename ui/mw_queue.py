@@ -1,0 +1,115 @@
+"""Черга відео (пачка) і перетягування файлів.
+(Частина MainWindow; методи працюють з тим самим self.)"""
+import copy
+import os
+from pathlib import Path
+from PySide6.QtWidgets import (QListWidgetItem, QFileDialog)
+
+from .common import VIDEO_EXTS, VIDEO_FILTER
+
+
+class QueueMixin:
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            vids = [u for u in e.mimeData().urls() if Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS]
+            if vids:
+                self.drop_overlay.start(len(vids))
+                e.acceptProposedAction(); return
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasUrls():
+            vids = [u for u in e.mimeData().urls() if Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS]
+            if vids:
+                self.drop_overlay.start(len(vids))
+                e.acceptProposedAction(); return
+
+    def dragLeaveEvent(self, e):
+        self.drop_overlay.stop()
+        super().dragLeaveEvent(e)
+
+    def dropEvent(self, e):
+        self.drop_overlay.stop()
+        self.handle_video_drop(e)
+
+    def handle_video_drop(self, e):
+        if hasattr(self, 'drop_overlay'): self.drop_overlay.stop()
+        files = [u.toLocalFile() for u in e.mimeData().urls() if Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS]
+        if not files: return
+        e.acceptProposedAction()
+        if len(files) > 1:
+            self.set_video_queue(files)
+        else:
+            self._video_queue = []; self._queue_idx = -1; self._refresh_queue_ui()
+            self.load_video(files[0])
+
+    def open_video_batch(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Виберіть відео пачкою", "", VIDEO_FILTER)
+        if not files: return
+        self.set_video_queue(files)
+
+    def set_video_queue(self, files: list[str]):
+        self._video_queue = list(files)
+        self._queue_placements.clear()
+        self._queue_idx = 0 if files else -1
+        self._refresh_queue_ui()
+        if files:
+            self.load_video(files[0])
+
+    def clear_queue(self):
+        self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear()
+        self._refresh_queue_ui()
+
+    def step_queue(self, delta: int):
+        if not self._video_queue: return
+        if self.orig_video:
+            self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
+        ni = max(0, min(len(self._video_queue) - 1, self._queue_idx + delta))
+        if ni != self._queue_idx:
+            self._queue_idx = ni
+            self._refresh_queue_ui()
+            path = self._video_queue[ni]
+            self.load_video(path)
+            if path in self._queue_placements:
+                self.project.placements = copy.deepcopy(self._queue_placements[path])
+                self.selected_id = None; self.refresh_all()
+
+    def _refresh_queue_ui(self):
+        has_q = len(self._video_queue) > 1
+        items = list(self._video_queue) if has_q else ([self.orig_video] if self.orig_video else [])
+        cur = self._queue_idx if has_q else 0
+        self.queue_bar.setVisible(False)          # стара смуга черги замінена списком зліва
+        vis = bool(items)
+        self.lbl_queue_h.setVisible(vis); self.queue_list.setVisible(vis); self.btn_q_add.setVisible(vis)
+        n = len(self._video_queue)
+        self.btn_export.setText(f"Експорт · {n} відео" if has_q else "Експорт MP4")
+        self.queue_list.blockSignals(True); self.queue_list.clear()
+        if not vis:
+            self.queue_list.blockSignals(False); return
+        self.lbl_queue_h.setText(f"ЧЕРГА ВІДЕО · {len(items)}")
+        for i, path in enumerate(items):
+            pls = self.project.placements if i == cur else self._queue_placements.get(path)
+            sub = f"{len(pls)} плашок" if pls else "авто"
+            it = QListWidgetItem(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False),
+                                 f"{os.path.basename(path)}\n{sub}")
+            it.setToolTip(path); self.queue_list.addItem(it)
+        self.queue_list.setCurrentRow(cur)
+        self.queue_list.setFixedHeight(min(236, 8 + 58 * len(items)))
+        self.queue_list.blockSignals(False)
+        self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
+        self.btn_q_next.setEnabled(has_q and self._queue_idx < n - 1)
+
+    def add_videos_to_queue(self):
+        """«+» у черзі: додати відео до вже відкритих, не втрачаючи розставлених плашок."""
+        files, _ = QFileDialog.getOpenFileNames(self, "Додати відео в чергу", "", VIDEO_FILTER)
+        if not files: return
+        if not self.orig_video and not self._video_queue:
+            self.set_video_queue(files); return
+        base = list(self._video_queue) if len(self._video_queue) > 1 else [self.orig_video]
+        if self.orig_video:
+            self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
+        known = {os.path.normcase(p) for p in base}
+        base += [f for f in files if os.path.normcase(f) not in known]
+        self._video_queue = base
+        self._queue_idx = base.index(self.orig_video) if self.orig_video in base else 0
+        self._refresh_queue_ui()
+        self.statusBar().showMessage(f"У черзі {len(base)} відео", 3000)

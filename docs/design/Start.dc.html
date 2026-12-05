@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Старт</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit;cursor:pointer}
+a{color:#b9b4c6}a:hover{color:#fff}
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;background:#0c0b10;color:#eeecf3;font-family:Inter,sans-serif;font-size:14px;display:flex;flex-direction:column">
+<header style="height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid #1f1c27;background:#100f15">
+<div style="width:26px;height:26px;border-radius:7px;background:{{accent}};display:flex;align-items:center;justify-content:center"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5v9l7-4.5z" fill="#fff"></path></svg></div>
+<div style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;letter-spacing:1.5px">BANNER LAB</div>
+<div style="flex:1"></div>
+<div style="color:#6f6a7c;font-size:12px">v1.1 · NVENC доступний</div>
+</header>
+<div style="flex:1;display:flex;gap:40px;padding:64px 96px;box-sizing:border-box">
+<div style="flex:1;display:flex;flex-direction:column;gap:24px">
+<h1 style="margin:0;font-family:'Space Grotesk',sans-serif;font-size:44px;line-height:1.1;font-weight:700">Вставте плашки<br>у ролики за хвилину</h1>
+<p style="margin:0;color:#9a95a8;max-width:520px;line-height:1.6">Перетягніть одне відео або цілу пачку. Плашки з бібліотеки розставляться автоматично — у паузах мовлення, з урахуванням safe-zone.</p>
+<div style="height:300px;border-radius:18px;border:2px dashed #3a2f45;background:rgba(255,46,99,.04);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px">
+<div style="width:64px;height:64px;border-radius:32px;background:{{accent}};display:flex;align-items:center;justify-content:center"><svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 13V4m-3.5 3.5L8 4l3.5 3.5M3 14h10"></path></svg></div>
+<div style="font-weight:600;font-size:17px">Перетягніть відео сюди</div>
+<div style="display:flex;gap:8px">
+<button style="height:38px;padding:0 16px;border-radius:9px;border:0;background:#fff;color:#0c0b10;font-weight:600">Вибрати відео</button>
+<button style="height:38px;padding:0 16px;border-radius:9px;border:1px solid #2a2633;background:#15131b;color:#d8d4e2">Відкрити проєкт</button>
+</div>
+<div style="color:#6f6a7c;font-size:12px">MP4 · MOV · MKV · WEBM — до 4K</div>
+</div>
+</div>
+<div style="width:400px;display:flex;flex-direction:column;gap:14px">
+<div style="font-size:11px;font-weight:600;letter-spacing:1px;color:#8a8597">ОСТАННІ ПРОЄКТИ</div>
+<a href="#" style="display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;background:#15131b;text-decoration:none"><div style="width:30px;height:52px;border-radius:5px;background:linear-gradient(#4b3d63,#1d2436)"></div><div style="flex:1"><div style="color:#fff;font-weight:600">reels_spring_promo</div><div style="color:#8a8597;font-size:12px">4 відео · сьогодні</div></div></a>
+<a href="#" style="display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;background:#15131b;text-decoration:none"><div style="width:30px;height:52px;border-radius:5px;background:linear-gradient(#2c4050,#18222b)"></div><div style="flex:1"><div style="color:#fff;font-weight:600">black_friday_cta</div><div style="color:#8a8597;font-size:12px">12 відео · вчора</div></div></a>
+<a href="#" style="display:flex;gap:12px;align-items:center;padding:10px;border-radius:10px;background:#15131b;text-decoration:none"><div style="width:30px;height:52px;border-radius:5px;background:linear-gradient(#4a3a2c,#251d16)"></div><div style="flex:1"><div style="color:#fff;font-weight:600">test_logo_overlay</div><div style="color:#8a8597;font-size:12px">1 відео · 28 лист.</div></div></a>
+<div style="font-size:11px;font-weight:600;letter-spacing:1px;color:#8a8597;margin-top:14px">ШВИДКИЙ СТАРТ</div>
+<div style="padding:14px;border-radius:10px;border:1px solid #262230;display:flex;flex-direction:column;gap:10px;color:#b9b4c6;font-size:13px;line-height:1.5">
+<div><b style="color:#fff">1.</b> Додайте плашку з зеленим фоном у бібліотеку</div>
+<div><b style="color:#fff">2.</b> Киньте відео — Pause/Overlay розставляться самі</div>
+<div><b style="color:#fff">3.</b> Підправте на таймлайні і натисніть Експорт</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#ff2e63","options":["#ff2e63","#7c5cff","#19c37d"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return { accent: this.props.accent ?? '#ff2e63' };
+}
+}
+</script>
+</body>
+</html>

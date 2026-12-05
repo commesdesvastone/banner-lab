@@ -1,0 +1,273 @@
+"""Головне вікно BANNER LAB: складання з модулів mw_*.py, стан інтерфейсу, компактний режим, закриття."""
+import os
+import threading
+from PySide6.QtCore import Qt, QTimer, QElapsedTimer, QObject, Signal
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QPen, QIcon, QPixmap, QPainter, QBrush
+from PySide6.QtWidgets import (QMainWindow, QGraphicsScene, QGraphicsLineItem, QGraphicsRectItem,
+                               QStatusBar)
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
+
+from core.models import Project, Placement, PAUSE, OVERLAY
+from core.store import Library, load_ui_state, save_ui_state
+from core.exporter import detect_best_encoder
+from .preview import PreviewView, BannerLayer, SafeZoneOverlay
+from .editor_api import EditorContext, EditorBus, connect_editor_bus
+from .dialogs import show_notice, ask_confirm
+from core.updater import DEFAULT_REPO
+from .proxy import ProxyManager
+from .common import GHOST
+from .mw_build import BuildMixin
+from .mw_library import LibraryMixin
+from .mw_queue import QueueMixin
+from .mw_project import ProjectMixin
+from .mw_playback import PlaybackMixin
+from .mw_inspector import InspectorMixin
+from .mw_actions import ActionsMixin
+
+
+class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMixin, InspectorMixin, ActionsMixin, QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("BANNER LAB")
+        _assets = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+        _ico = os.path.join(_assets, "banner_lab.ico")
+        _png = os.path.join(_assets, "banner_lab.png")
+        if os.path.exists(_ico):
+            self.setWindowIcon(QIcon(_ico))
+        elif os.path.exists(_png):
+            self.setWindowIcon(QIcon(_png))
+        else:
+            pm = QPixmap(64, 64); pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setBrush(QBrush(QColor("#ff2e63"))); p.setPen(Qt.PenStyle.NoPen); p.drawRoundedRect(2, 2, 60, 60, 16, 16)
+            p.setBrush(QBrush(QColor("#ffffff"))); p.drawPolygon([
+                __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(25, 19),
+                __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(25, 45),
+                __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(46, 32),
+            ])
+            p.end(); self.setWindowIcon(QIcon(pm))
+        self.setMinimumSize(820, 560)
+        self.resize(1280, 840)
+        self._normal_size = self.size()
+        self._compact = False
+        self._slider_scrubbing = False
+        self._video_queue = []
+        self._queue_idx = -1
+        self._queue_placements: dict[str, list[Placement]] = {}
+        self._clipboard_pl = None
+        self._silence_cache: dict[str, list[float]] = {}
+        self._cuts_cache: dict[str, list[float]] = {}
+        self._ban_dur_cache: dict[str, float] = {}
+        self.setAcceptDrops(True)
+
+        self._ui_state = load_ui_state()
+        self.library, self.project, self.info = Library(), Project(), None
+        self.project_path, self.dirty = None, False
+        self.selected_id = None
+        self.current_profile_id = self._ui_state.get("last_profile_id")
+        self.active_template_name = self._ui_state.get("active_template", "")
+        self.mode_new = PAUSE; self.eyedrop = False; self._updating = False
+        self.layers: dict[str, BannerLayer] = {}
+        self.ghost = Placement(id=GHOST, mode=OVERLAY, duration=1e9)
+        self._ghost_visible = False
+        self._undo_stack, self._redo_stack = [], []
+        self.done_pauses, self.pause_ctx = set(), None
+        self.pause_clock = QElapsedTimer(); self.pause_timer = QTimer(singleShot=True); self.pause_timer.timeout.connect(self.end_pause)
+        self._scrub_timer = QElapsedTimer(); self._scrub_timer.start()
+
+        # --- прев'ю ---
+        self.scene = QGraphicsScene(); self.video_item = QGraphicsVideoItem(); self.scene.addItem(self.video_item)
+        guide_pen = QPen(QColor("#ff2e63"), 1.5, Qt.PenStyle.DashLine)
+        guide_pen.setCosmetic(True)
+        self.guide_v = QGraphicsLineItem(); self.guide_v.setPen(guide_pen); self.guide_v.setZValue(50); self.guide_v.hide()
+        self.guide_h = QGraphicsLineItem(); self.guide_h.setPen(guide_pen); self.guide_h.setZValue(50); self.guide_h.hide()
+        self.scene.addItem(self.guide_v); self.scene.addItem(self.guide_h)
+        self.safe_zone = SafeZoneOverlay(); self.safe_zone.hide(); self.scene.addItem(self.safe_zone)
+        self.bg_scrim = QGraphicsRectItem(); self.bg_scrim.setBrush(QBrush(QColor(0, 0, 0))); self.bg_scrim.setPen(Qt.PenStyle.NoPen); self.bg_scrim.setZValue(5); self.bg_scrim.hide(); self.scene.addItem(self.bg_scrim)
+
+        self.main_player = QMediaPlayer(); self.main_audio = QAudioOutput(); self.main_player.setAudioOutput(self.main_audio)
+        self.main_player.setVideoOutput(self.video_item)
+        # прев'ю й таймлайн бачать вікно лише через вузький інтерфейс (ui/editor_api.py)
+        self.editor_ctx = EditorContext(self); self.editor_bus = EditorBus(self)
+        connect_editor_bus(self.editor_bus, self)
+        self.view = PreviewView(self.scene)
+        self.view.backgroundClicked.connect(lambda: None if self.eyedrop else self.toggle_play())
+        self.view.dragEntered.connect(self.dragEnterEvent)
+        self.view.dragLeft.connect(lambda: self.drop_overlay.stop() if getattr(self, "drop_overlay", None) else None)
+        self.view.dropped.connect(self.handle_video_drop)
+        self.main_player.mediaStatusChanged.connect(self.on_media_status)
+        self.video_item.nativeSizeChanged.connect(lambda _: self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio) if not self.scene.sceneRect().isEmpty() else None)
+        self._preroll = False
+        self._sig = None; self.orig_video = ""
+        self.proxies = ProxyManager(); self.proxies.ready.connect(self.on_proxy_ready)
+        self.setStatusBar(QStatusBar()); self.proxies.status.connect(lambda m: self.statusBar().showMessage(m))
+
+        class _ThumbSig(QObject):
+            done = Signal(object, str)
+        self._thumb_sig = _ThumbSig(self); self._thumb_sig.done.connect(self._on_thumb_ready)
+        self._thumbs: dict = {}; self._thumb_pending: set = set()
+        self._lib_save_timer = QTimer(self); self._lib_save_timer.setSingleShot(True); self._lib_save_timer.setInterval(400)
+        self._lib_save_timer.timeout.connect(lambda: self.library.save())
+        self.build_ui()
+        self.timer = QTimer(self); self.timer.setInterval(33); self.timer.timeout.connect(self.tick); self.timer.start()
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self, activated=self.toggle_play)
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self, activated=self.delete_selected)
+        QShortcut(QKeySequence("Ctrl+Z"), self, activated=self.undo)
+        QShortcut(QKeySequence("Ctrl+Y"), self, activated=self.redo)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self.redo)
+        QShortcut(QKeySequence("Ctrl+C"), self, activated=self.copy_selected)
+        QShortcut(QKeySequence("Ctrl+V"), self, activated=self.paste_placement)
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_video)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_project)
+        QShortcut(QKeySequence("Ctrl+E"), self, activated=self.export_video)
+
+        self.refresh_profiles()
+        self.refresh_all()
+
+        if self._ui_state.get("safe_zone", False):
+            self.btn_safe_zone.setChecked(True)
+        tl_on = True                                   # редизайн: таймлайн завжди видимий
+        self.btn_tl_toggle.setChecked(tl_on); self.toggle_timeline(tl_on)
+
+        if self._ui_state.get("compact", True):
+            self.btn_compact.setChecked(True)
+            self.toggle_compact(True)
+
+        threading.Thread(target=detect_best_encoder, daemon=True).start()
+        self._last_update_res = None
+        class _UpdSig(QObject):
+            done = Signal(object)
+        self._upd_sig = _UpdSig(self)
+        self._upd_sig.done.connect(self._on_silent_update)
+        QTimer.singleShot(1500, self.check_updates_silent)
+        # автозбереження раз на хвилину (лише якщо є незбережені зміни) і пропозиція відновити після збою
+        self._autosave_timer = QTimer(self); self._autosave_timer.setInterval(60_000)
+        self._autosave_timer.timeout.connect(self._autosave); self._autosave_timer.start()
+        QTimer.singleShot(700, self._offer_recovery)
+        self._upd_timer = QTimer(self); self._upd_timer.setInterval(6 * 60 * 60 * 1000)  # раз на 6 год (GitHub API: 60 запитів/год без токена)
+        self._upd_timer.timeout.connect(self.check_updates_silent); self._upd_timer.start()
+
+    def _save_state(self):
+        # оновлюємо, а не перезаписуємо: інші модулі (експорт, оновлення, останні проєкти) теж зберігають сюди
+        self._ui_state.update({
+            "compact": self._compact,
+            "active_template": self.active_template_name,
+            "last_profile_id": self.current_profile_id,
+            "safe_zone": self.btn_safe_zone.isChecked() if hasattr(self, "btn_safe_zone") else False,
+            "smart_copy": self.k_smart.isChecked() if hasattr(self, "k_smart") else True,
+            "timeline": self.btn_tl_toggle.isChecked() if hasattr(self, "btn_tl_toggle") else True,
+        })
+        self._ui_state.setdefault("github_repo", DEFAULT_REPO)
+        save_ui_state(self._ui_state)
+
+    def toggle_compact(self, on: bool):
+        self._compact = on
+        self.setProperty("compact", "true" if on else "false")
+        self.style().unpolish(self); self.style().polish(self)
+        rc_lay = self.right_card.layout()
+
+        if on:
+            self._normal_size = self.size()
+            self.left_card.hide(); self.btn_exit_compact.show(); self.tools_col_set(False)
+            self.lbl_info.hide(); self.lbl_hint.hide()
+            for _w in (self.lbl_projname, self.lbl_saved, self.btn_autofill): _w.hide()
+            self.btn_play.setFixedSize(34, 34); self.btn_play.setStyleSheet("border-radius:17px;"); self.vol.setFixedWidth(48)
+            self.right_panel.setParent(None)
+            self.left_panel.setParent(None)
+            self.compact_tabs.addTab(self.left_panel, "Профілі")
+            self.compact_tabs.addTab(self.right_panel, "Параметри")
+            self.compact_tabs.setCurrentIndex(0); self.left_panel.show(); self.right_panel.hide()
+            self.compact_tabs.show()
+            rc_lay.insertWidget(0, self.compact_tabs, 1)
+            self.resize(900, 680)
+        else:
+            self.compact_tabs.hide()
+            self.left_panel.setParent(None)
+            self.right_panel.setParent(None)
+            self.left_card.layout().addWidget(self.left_panel, 1)
+            rc_lay.insertWidget(0, self.right_panel, 1)
+            self.left_panel.show(); self.right_panel.show()
+            self.left_card.show(); self.btn_exit_compact.hide(); self.tools_col_set(True)
+            self.lbl_hint.show()
+            self._adapt_header()
+            self.btn_play.setFixedSize(38, 38); self.btn_play.setStyleSheet("border-radius:19px;"); self.vol.setFixedWidth(48)
+            if self._normal_size.width() > 900:
+                self.resize(self._normal_size)
+        if hasattr(self, "act_compact"):
+            self.act_compact.blockSignals(True); self.act_compact.setChecked(on); self.act_compact.blockSignals(False)
+        self._save_state()
+
+    def tools_col_set(self, visible: bool):
+        """Колонка Safe-zone / Fit / Прибрати біля прев'ю (у компактному режимі ховаємо — мало місця)."""
+        for b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
+            b.setVisible(visible)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._adapt_header()
+
+    def _adapt_header(self):
+        """Вузьке вікно: спершу ховаємо назву проєкту, потім підписи другорядних кнопок (лишаються іконки)."""
+        if not hasattr(self, "btn_autofill"):
+            return
+        w = self.width()
+        full = not self._compact
+        self.lbl_projname.setVisible(full and w >= 1320)
+        self.lbl_saved.setVisible(full and w >= 1420)
+        self.btn_autofill.setVisible(full)
+        self.btn_autofill.setText("Автозаповнення" if w >= 1200 else "")
+        self.btn_update.setText(getattr(self, "_upd_text", "Оновити") if w >= 1100 else "")
+        self.btn_proj.setText("Меню ▾" if w >= 1000 else "▾")
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not getattr(self, "_native_done", False):
+            self._native_done = True
+            from .winnative import apply_dark_titlebar
+            apply_dark_titlebar(self)
+
+    def closeEvent(self, e):
+        if self.dirty and not ask_confirm(self, "Вихід", "Є незбережені зміни. Вийти без збереження?"):
+            e.ignore(); return
+        self._lib_save_timer.stop(); self._save_state(); self.library.save()
+        from core import autosave
+        autosave.clear()                     # нормальне закриття — відновлювати нічого
+        e.accept()
+
+    def _autosave(self):
+        if not self.dirty or not (self.project.video_path or self.project.placements):
+            return
+        try:
+            from core import autosave
+            self.snapshot(); autosave.write(self.project, self.project_path)
+        except Exception:
+            pass
+
+    def _offer_recovery(self):
+        from core import autosave
+        meta = autosave.pending()
+        if not meta:
+            return
+        import time as _t
+        when = _t.strftime("%d.%m %H:%M", _t.localtime(meta.get("saved_at", 0))) if meta.get("saved_at") else "?"
+        name = os.path.basename(meta.get("original_path") or "") or "Новий проєкт"
+        vid = os.path.basename(meta.get("video_path") or "")
+        if not ask_confirm(self, "Відновити роботу?",
+                           f"Програма минулого разу закрилася, не зберігши зміни.\n\n"
+                           f"Проєкт: {name}\nВідео: {vid or '—'}\nПлашок: {meta.get('placements', 0)}\n"
+                           f"Автозбереження: {when}\n\nВідновити?"):
+            autosave.clear(); return
+        try:
+            pr = autosave.load()
+        except Exception as ex:
+            show_notice(self, "Відновлення", f"Не вдалося відновити: {ex}", "error"); autosave.clear(); return
+        self.library.merge_missing(pr.profiles); self.refresh_profiles()
+        placements = pr.placements
+        if pr.video_path and os.path.exists(pr.video_path):
+            self.load_video(pr.video_path)
+        self.project = pr; self.project.placements = placements
+        self.project_path = meta.get("original_path") or None
+        self.selected_id = None; self.dirty = True; self.refresh_all()
+        self.statusBar().showMessage("Роботу відновлено з автозбереження — збережіть проєкт (Ctrl+S)", 8000)
+

@@ -1,0 +1,57 @@
+# Налаштування інструментів якості коду. Залежності для розробки: requirements-dev.txt
+[tool.ruff]
+target-version = "py310"
+line-length = 130
+extend-exclude = [".venv", "_backup_refactor", "claude_setup", "build", "dist"]
+
+[tool.ruff.lint]
+# Правила, що ловлять помилки, а не стиль. Стиль коду («кілька команд в рядку», довгі рядки) не чіпаємо.
+select = [
+    "E", "W",   # pycodestyle (помилки)
+    "F",        # pyflakes: невизначені/невикористані імена
+    "B",        # bugbear: типові пастки (змінні в лямбдах, mutable default…)
+    "UP",       # сучасний синтаксис для Python 3.10+
+    "C4",       # зайві list()/dict()
+    "PIE",
+    "SIM",      # спрощення
+    "PLE", "PLW",  # pylint: помилки і попередження
+    "RUF",      # ruff-specific
+    "S",        # безпека (subprocess, tempfile, urlopen)
+]
+ignore = [
+    "E501",            # довгі рядки — історичний стиль проєкту
+    "E701", "E702", "E703",  # кілька команд в одному рядку — так само
+    "E402",            # імпорт не на початку (тести додають шлях у sys.path)
+    "E731",            # lambda в змінній
+    "E741",            # змінні l/O
+    "RUF001", "RUF002", "RUF003",  # «схожі» символи — це українська мова
+    "PLW0603",         # global для кешів-синглтонів
+    "PLW1510",         # subprocess.run без check — коди повернення перевіряються вручну
+    "SIM105", "SIM108", "SIM115",
+    "S101",            # assert — у тестах це норма
+    "S603", "S607",    # запуск ffmpeg/ffprobe — свідомий, без shell=True
+    "S110", "S112",    # try/except/pass — перевіряється окремо (журнал core/applog)
+    "S324",            # sha1 лише для імен файлів кешу, не для безпеки
+    "S311",
+    # стиль без користі для помилок
+    "RUF005", "RUF046", "RUF007", "C408", "UP022", "PLW0108",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S108", "B", "SIM", "PLW"]
+"tools/*" = ["S108"]
+
+[tool.mypy]
+python_version = "3.10"
+# Поступово: типи перевіряються лише в core/ (див. files). ui/ — пізніше, коли з'являться стаби PySide6.
+files = ["core"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+no_implicit_optional = true
+# Модулі, вже повністю анотовані: нові функції в них мають бути з типами.
+[[tool.mypy.overrides]]
+module = ["core.applog", "core.keycache", "core.chroma"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true

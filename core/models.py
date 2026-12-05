@@ -1,0 +1,150 @@
+"""Моделі даних: профіль банера, поява (placement), проєкт."""
+from __future__ import annotations
+import json
+import uuid
+from dataclasses import dataclass, field, asdict, fields
+
+PAUSE, OVERLAY = "pause", "overlay"
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:10]
+
+
+def _from(cls, d: dict):
+    names = {f.name for f in fields(cls)}
+    return cls(**{k: v for k, v in d.items() if k in names})
+
+
+@dataclass
+class BannerProfile:
+    name: str = "Banner"
+    path: str = ""
+    id: str = field(default_factory=new_id)
+    key_enabled: bool = True
+    key_color: str = "#00FF00"
+    intensity: int = 34          # 0..100
+    shadows: int = 0             # 0..100
+    scale: float = 0.30          # ширина банера як частка ширини кадру
+    cx: float = 0.5              # центр, частка ширини кадру
+    cy: float = 0.5              # центр, частка висоти кадру
+    rotation: float = 0.0        # градуси
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+    default_duration: float = 6.0
+    auto_start: float = 5.0      # перша поява на відео (с)
+    auto_gap_min: float = 10.0   # мін. пауза між плашками (с)
+    auto_gap_max: float = 15.0   # макс. пауза між плашками (с)
+    auto_mode: str = PAUSE       # режим автозаповнення для профілю
+    pos_presets: list = field(default_factory=list)  # власні пресети позицій [[cx, cy, scale?], ...]
+    trim_start: float = 0.0      # обрізати початок плашки (с)
+    trim_end: float = 0.0        # обрізати кінець плашки (с)
+    speed: float = 1.0           # швидкість відтворення плашки (0.25..4.0)
+    anim_type: str = 'none'      # 'none' | 'fade' | 'slide_up' | 'pop'
+    anim_dur: float = 0.25       # тривалість анімації (с)
+    bg_dim: int = 0              # затемнення основного відео під час плашки (0..80%)
+    bg_dim_fade: float = 0.25    # плавний перехід затемнення (с)
+    bg_zoom: bool = False        # плавний мікро-зум фону під час Pause
+    bg_zoom_pct: float = 4.0     # сила мікро-зуму (%)
+    ai_bg_remove: bool = False   # видалення фону через ШІ (rembg)
+    ai_cutout_path: str = ""     # шлях до кешованого RGBA .mov без фону
+
+    def to_dict(self): return asdict(self)
+    @staticmethod
+    def from_dict(d): return _from(BannerProfile, d)
+
+
+@dataclass
+class Placement:
+    """Одна поява банера. Поля, що дорівнюють None, беруться з профілю."""
+    profile_id: str = ""
+    mode: str = PAUSE            # "pause" | "overlay"
+    start: float = 0.0           # секунда ВИХІДНОГО відео (часу джерела)
+    duration: float = 5.0
+    id: str = field(default_factory=new_id)
+    cx: float | None = None
+    cy: float | None = None
+    scale: float | None = None
+    rotation: float | None = None
+    fade_in: float | None = None
+    fade_out: float | None = None
+    audio: bool | None = None  # None: pause -> True, overlay -> False
+    trim_start: float | None = None
+    trim_end: float | None = None
+    speed: float | None = None
+    anim_type: str | None = None
+    anim_dur: float | None = None
+    bg_dim: int | None = None
+    bg_dim_fade: float | None = None
+    bg_zoom: bool | None = None
+    bg_zoom_pct: float | None = None
+
+    @property
+    def plays_audio(self) -> bool:
+        return self.audio if self.audio is not None else self.mode == PAUSE
+
+    def resolved(self, p: BannerProfile) -> dict:
+        g = lambda v, dv: dv if v is None else v
+        return dict(cx=g(self.cx, p.cx), cy=g(self.cy, p.cy), scale=g(self.scale, p.scale),
+                    rotation=g(self.rotation, p.rotation), fade_in=g(self.fade_in, p.fade_in),
+                    fade_out=g(self.fade_out, p.fade_out),
+                    trim_start=g(self.trim_start, p.trim_start),
+                    trim_end=g(self.trim_end, p.trim_end),
+                    speed=g(self.speed, p.speed),
+                    anim_type=g(self.anim_type, p.anim_type),
+                    anim_dur=g(self.anim_dur, p.anim_dur),
+                    bg_dim=g(self.bg_dim, p.bg_dim),
+                    bg_dim_fade=g(self.bg_dim_fade, p.bg_dim_fade),
+                    bg_zoom=g(self.bg_zoom, p.bg_zoom),
+                    bg_zoom_pct=g(self.bg_zoom_pct, p.bg_zoom_pct))
+
+    def to_dict(self): return asdict(self)
+    @staticmethod
+    def from_dict(d): return _from(Placement, d)
+
+
+@dataclass
+class PatternTemplate:
+    name: str = "Шаблон"
+    mode: str = OVERLAY
+    start: float = 5.0           # секунди або % (якщо timing_mode == "percent")
+    interval: float = 10.0       # секунди або % (якщо timing_mode == "percent")
+    duration: float = 5.0
+    profile_ids: list = field(default_factory=list)  # чергуються по колу
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+    timing_mode: str = "seconds" # "seconds" | "percent"
+    end_margin: float = 0.0      # відступ від кінця відео (с)
+    clamp_to_end: bool = True    # не виходити за межі кінця відео
+
+    def to_dict(self): return asdict(self)
+    @staticmethod
+    def from_dict(d): return _from(PatternTemplate, d)
+
+
+@dataclass
+class Project:
+    video_path: str = ""
+    placements: list = field(default_factory=list)   # list[Placement]
+    profiles: dict = field(default_factory=dict)     # id -> BannerProfile (знімок для переносимості)
+
+    def to_json(self) -> str:
+        return json.dumps({
+            "version": 1, "video_path": self.video_path,
+            "placements": [p.to_dict() for p in self.placements],
+            "profiles": {k: v.to_dict() for k, v in self.profiles.items()},
+        }, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def from_json(s: str) -> Project:
+        d = json.loads(s)
+        return Project(
+            video_path=d.get("video_path", ""),
+            placements=[Placement.from_dict(x) for x in d.get("placements", [])],
+            profiles={k: BannerProfile.from_dict(v) for k, v in d.get("profiles", {}).items()},
+        )
+
+    def save(self, path): open(path, "w", encoding="utf-8").write(self.to_json())
+
+    @staticmethod
+    def load(path): return Project.from_json(open(path, encoding="utf-8").read())

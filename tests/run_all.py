@@ -1,0 +1,41 @@
+"""Запустити всі тести по черзі (як у CLAUDE.md і в CI). Код повернення 1, якщо хоч один впав.
+
+    python tests/run_all.py            # усі
+    python tests/run_all.py --quick    # без довгих (pipeline, export_regress)
+"""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ORDER = ["test_static", "test_imports", "test_architecture", "test_ui_construct", "test_editor_wiring",
+         "test_applog", "test_keycache_disk", "test_export", "test_all", "test_updater_digest",
+         "test_pipeline", "test_export_regress"]
+SLOW = {"test_pipeline", "test_export_regress"}
+
+
+def main() -> int:
+    quick = "--quick" in sys.argv
+    names = [n for n in ORDER if (ROOT / "tests" / f"{n}.py").exists() and not (quick and n in SLOW)]
+    extra = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py") if p.stem not in ORDER)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    failed = []
+    for n in names + extra:
+        t0 = time.perf_counter()
+        r = subprocess.run([sys.executable, str(ROOT / "tests" / f"{n}.py")], cwd=ROOT, env=env,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        dt = time.perf_counter() - t0
+        ok = r.returncode == 0
+        print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)
+        if not ok:
+            failed.append(n)
+            print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
+    print(f"\n{len(names + extra) - len(failed)} пройшло, {len(failed)} впало" + (f": {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

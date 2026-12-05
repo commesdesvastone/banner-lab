@@ -1,0 +1,94 @@
+# Тести BannerLab на Windows для кожного пушу і pull request.
+# Повний набір: python tests/run_all.py (включно з test_pipeline і еталонами експорту).
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["v*"]          # теги збирає release.yml (там свої тести)
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff + mypy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install ruff mypy numpy
+      - name: Ruff (правила з pyproject.toml)
+        run: ruff check --output-format=github .
+      - name: mypy (core/)
+        run: mypy
+
+  test-windows:
+    name: Tests · Windows · Python ${{ matrix.python }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]     # найстаріший і найновіший підтримувані
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Week number (ключ кешу FFmpeg)
+        id: week
+        shell: pwsh
+        run: '"week=$(Get-Date -UFormat %Y-%V)" >> $env:GITHUB_OUTPUT'
+
+      - name: FFmpeg cache (оновлюється раз на тиждень)
+        id: ffcache
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: ffmpeg-win-${{ steps.week.outputs.week }}
+
+      - name: Download FFmpeg
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ffx
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination bin
+
+      - name: Run all tests
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\bin;$env:PATH"
+          ffmpeg -hide_banner -version | Select-Object -First 1
+          python tests/run_all.py
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-py${{ matrix.python }}
+          path: |
+            logs/
+            ~/AppData/Roaming/BannerStudio/logs/
+          if-no-files-found: ignore

@@ -1,0 +1,42 @@
+{
+ "full_x264": {
+  "duration": 24.5,
+  "width": 540,
+  "height": 960,
+  "fps": 30.0,
+  "frames": 735,
+  "lufs": -20.0,
+  "size_kb": 6566,
+  "label": "CPU · libx264 · HW decode"
+ },
+ "smart_copy": {
+  "duration": 24.5,
+  "width": 540,
+  "height": 960,
+  "fps": 30.0,
+  "frames": 735,
+  "lufs": -20.0,
+  "size_kb": 14337,
+  "label": "GPU · NVIDIA NVENC (Turbo) · HW decode"
+ },
+ "draft_720": {
+  "duration": 24.5,
+  "width": 540,
+  "height": 960,
+  "fps": 30.0,
+  "frames": 735,
+  "lufs": -20.0,
+  "size_kb": 6566,
+  "label": "CPU · libx264 · HW decode · Чернетка 720p"
+ },
+ "loudness": {
+  "duration": 24.5,
+  "width": 540,
+  "height": 960,
+  "fps": 30.0,
+  "frames": 735,
+  "lufs": -13.9,
+  "size_kb": 6566,
+  "label": "CPU · libx264 · HW decode"
+ }
+}
