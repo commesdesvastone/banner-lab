@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (QDialog, QFormLayout, QDoubleSpinBox, QComboBox, 
                                QLabel)
 from core.models import PAUSE, OVERLAY
 from core.probe import probe
-from core.timing import clip_play_length, TAIL_GUARD_S
+from core.timing import clip_play_length, tail_guard
 
 
 class AutoFillDialog(QDialog):
@@ -79,7 +79,7 @@ class AutoFillDialog(QDialog):
         lay.addLayout(f)
 
         note = QLabel(f"Ці параметри зберігаються окремо для кожного профілю. "
-                      f"Pause не ставиться в останні {TAIL_GUARD_S:g} с відео; Overlay — лише якщо доіграє до кінця.")
+                      f"Pause не ставиться в останні {tail_guard():g} с відео; Overlay — лише якщо доіграє до кінця.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#7b8299; font-size:12px;")
         lay.addWidget(note)

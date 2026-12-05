@@ -22,7 +22,7 @@ Desktop-програма для Windows (PySide6 + FFmpeg): вставляє в�
 ## Архітектура
 - `core/` — БЕЗ Qt. Моделі (`models.py`), бібліотека (`store.py`), автошаблони (`pattern.py`),
   експорт (`exporter.py`: `build_plan`, `export_one` = HW decode + відкат), час плашок для прев'ю й експорту (`timing.py`), пачка (`batch.py`),
-  обрізка полів плашки (`bbox.py`), кадри для прев'ю (`keycache.py`, дисковий кеш), журнал (`applog.py`), ключ (`chroma.py`), оновлення (`updater.py`), перевірка перед експортом (`checks.py`), автозбереження (`autosave.py`).
+  обрізка полів плашки (`bbox.py`), кадри для прев'ю (`keycache.py`, дисковий кеш), журнал (`applog.py`), ключ (`chroma.py`), оновлення (`updater.py`), перевірка перед експортом (`checks.py`), автозбереження (`autosave.py`), налаштування програми (`settings.py`, settings.json).
 - `ui/` — PySide6. `main_window.py` (складання вікна) + міксини `mw_build/library/queue/project/playback/inspector/actions.py`,
   `export_dialog.py`, `start_panel.py`, `theme.py` (токени і QSS), `common.py`,
   `preview.py` (сцена, шари плашок, `ClipCache`), `timeline.py`, `editor_api.py` (`EditorContext` + `EditorBus`: єдиний зв'язок прев'ю/таймлайна з вікном),

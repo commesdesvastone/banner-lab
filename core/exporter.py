@@ -76,6 +76,29 @@ def _supports_new_fc_flag() -> bool:
         return False
 
 
+CPU_TURBO: tuple[str, str, list[str]] = (
+    "libx264", "CPU · libx264 (Turbo HQ)",
+    ["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-profile:v", "high", "-threads", "0"])
+
+# Налаштування «Апаратне прискорення» (core/settings.py → hw_accel). Вимкнено — лише програмне декодування
+# і кодер libx264 (на випадок збійних драйверів GPU). Вмикається/вимикається з GUI через set_hw_accel().
+_HW_ACCEL = True
+
+
+def set_hw_accel(on: bool) -> None:
+    global _HW_ACCEL
+    _HW_ACCEL = bool(on)
+
+
+def hw_accel_enabled() -> bool:
+    return _HW_ACCEL
+
+
+def active_encoder() -> tuple[str, str, list[str]]:
+    """Кодер для режиму "auto" з урахуванням налаштування апаратного прискорення."""
+    return detect_best_encoder() if _HW_ACCEL else CPU_TURBO
+
+
 @functools.lru_cache(maxsize=1)
 def detect_best_encoder() -> tuple[str, str, list[str]]:
     """Результат бенчмарку кешується на диску на 7 днів (поки не змінився ffmpeg), щоб старт не вантажив GPU/CPU."""
@@ -141,10 +164,8 @@ def _benchmark_encoders() -> tuple[str, str, list[str]]:
         except Exception:
             continue
 
-    cpu_opt = ("libx264", "CPU · libx264 (Turbo HQ)",
-               ["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-profile:v", "high", "-threads", "0"])
     if not working:
-        return cpu_opt
+        return CPU_TURBO
 
     # Робочий GPU-кодер має пріоритет: він звільняє процесор для фільтрів (ключ, накладання, затемнення),
     # а короткий бенчмарк несправедливо карає GPU за час ініціалізації. Порядок: NVENC > QuickSync > AMF.
@@ -153,7 +174,7 @@ def _benchmark_encoders() -> tuple[str, str, list[str]]:
 
 def _encoder_args(encoder: str, crf: int, preset: str) -> tuple[str, list[str]]:
     if encoder == "auto":
-        _, label, vargs = detect_best_encoder()
+        _, label, vargs = active_encoder()
         return label, vargs
     if encoder == "h264_nvenc":
         return "GPU · NVIDIA NVENC", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(crf), "-b:v", "0"]
@@ -541,13 +562,14 @@ def _export_one_impl(project: Project, profiles: dict, src: MediaInfo, out_path:
                on_progress=None, cancel_event: threading.Event | None = None,
                encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
     """Єдина точка експорту одного відео: апаратне декодування (-hwaccel auto); при помилці — повтор без нього.
+    Якщо апаратне прискорення вимкнено в налаштуваннях — одразу програмне декодування.
     Повертає підпис використаного кодера.
     """
     def cancelled():
         return cancel_event is not None and cancel_event.is_set()
 
     last_err: Exception | None = None
-    for hw in (True, False):
+    for hw in ((True, False) if _HW_ACCEL else (False,)):
         try:
             plan = build_plan(project, profiles, src, out_path, encoder=encoder, hwdec=hw,
                               out_short=720 if draft else 0, loudness=loudness)

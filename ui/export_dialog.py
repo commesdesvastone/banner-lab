@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QProgressBar,
                                QScrollArea, QWidget, QComboBox, QSpinBox, QLineEdit, QCheckBox, QFrame, QFileDialog)
 from core.batch import plan_jobs, run_batch, default_workers, files_without_banners
-from core.exporter import detect_best_encoder
+from core.exporter import active_encoder
 from .dialogs import play_done_chime, _fmt_eta
 from .winnative import TaskbarProgress, notify, flash_if_inactive
 
@@ -71,7 +71,7 @@ class ExportDialog(QDialog):
 
     def __init__(self, parent, files: list, profs: dict, saved_map: dict, used_profs: list,
                  single_out: str | None = None, ui_state: dict | None = None,
-                 warnings: list | None = None, keep_empty: set | None = None):
+                 warnings: list | None = None, keep_empty: set | None = None, settings: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("Експорт" if single_out else f"Експорт пачки · {len(files)} відео")
         self.setMinimumSize(820, 520)
@@ -81,7 +81,12 @@ class ExportDialog(QDialog):
         self.ui_state = ui_state if ui_state is not None else {}
         self.worker = None
         self.warnings = list(warnings or [])
-        self.folder = os.path.dirname(single_out) if single_out else self.ui_state.get("export_folder", "")
+        self.settings = settings if settings is not None else {}
+        # папка пачки: з налаштувань (якщо задана й існує), інакше — остання використана
+        pref = self.settings.get("export_folder", "")
+        last = self.ui_state.get("export_folder", "")
+        self.folder = (os.path.dirname(single_out) if single_out else
+                       pref if pref and os.path.isdir(pref) else last)
         self.tb = TaskbarProgress(parent.window() if parent else self)
         self._build()
 
@@ -118,7 +123,7 @@ class ExportDialog(QDialog):
         self.c_preset.setCurrentIndex(int(self.ui_state.get("export_preset", 0)) % len(PRESETS))
         g.addWidget(QLabel("Пресет:"), 0, 0); g.addWidget(self.c_preset, 0, 1)
         try:
-            enc = detect_best_encoder()[1]
+            enc = active_encoder()[1]
         except Exception:
             enc = "авто"
         lbl_enc = QLabel(enc); lbl_enc.setWordWrap(True)
@@ -171,16 +176,21 @@ class ExportDialog(QDialog):
         self.lbl_summary.setText(f"{n} відео · {where}")
 
     # ---------- запуск ----------
+    def _confirm_empty(self) -> bool:
+        """Попередження «Ці відео будуть експортовані без плашки» (вимикається: Налаштування → Експорт)."""
+        empty = files_without_banners(self.files, self.saved_map, self.used_profs, self.keep_empty)
+        if not empty or not self.settings.get("warn_no_banner", True):
+            return True
+        from .dialogs import confirm_no_banner_export
+        return confirm_no_banner_export(self, [os.path.basename(f) for f in empty])
+
     def _start(self):
         if not self.single_out and not self.folder:
             self._pick_folder()
             if not self.folder:
                 return
-        empty = files_without_banners(self.files, self.saved_map, self.used_profs, self.keep_empty)
-        if empty:
-            from .dialogs import confirm_no_banner_export
-            if not confirm_no_banner_export(self, [os.path.basename(f) for f in empty]):
-                return
+        if not self._confirm_empty():
+            return
         draft = PRESETS[self.c_preset.currentIndex()][1]
         workers, tpl = self.s_par.value(), self.e_tpl.text().strip() or "{profile}"
         loud = self.k_loud.isChecked()

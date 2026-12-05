@@ -9,7 +9,7 @@ from .models import Project, PAUSE
 from .probe import probe, find_speech_pauses
 from .pattern import auto_fill_profile
 from .timing import clip_play_length
-from .exporter import export_one, detect_best_encoder
+from .exporter import export_one, active_encoder
 from .applog import get_logger
 
 _log = get_logger(__name__)
@@ -35,7 +35,7 @@ def unique_out_path(folder: str, base: str, used: set) -> str:
 def default_workers() -> int:
     """GPU-кодер тягне 2 потоки без втрати якості; libx264 і так займає всі ядра."""
     try:
-        label = detect_best_encoder()[1]
+        label = active_encoder()[1]
     except Exception:
         label = ""
     return 2 if label.startswith("GPU") else 1

@@ -89,9 +89,9 @@ class BuildMixin:
         self.act_compact = proj_menu.addAction("Компактний режим  (Ctrl+M)"); self.act_compact.setCheckable(True)
         self.act_fast = proj_menu.addAction("Швидке прев'ю (легкі проксі)"); self.act_fast.setCheckable(True)
         proj_menu.addSeparator()
-        proj_menu.addAction("Перевірити оновлення…", self.open_updater)
-        proj_menu.addAction("Зберегти звіт про помилку…", self.save_error_report)
-        proj_menu.addAction("Відкрити папку журналів", self.open_log_folder)
+        # оновлення, звіт про помилку й папка журналів — у вікні «Налаштування»
+        self.act_settings = proj_menu.addAction("Налаштування…  (Ctrl+,)", self.open_settings)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
         self.btn_proj.setMenu(proj_menu)
         self.btn_proj.setText("Меню ▾")
 
@@ -104,7 +104,7 @@ class BuildMixin:
 
         self.btn_update = QPushButton("Оновити"); self.btn_update.setIcon(ico_update("#544f63")); self.btn_update.setObjectName("ghost")
         self.btn_update.setEnabled(False)
-        self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: Проєкт ▾")
+        self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: Меню ▾ → Налаштування…")
         self.btn_update.clicked.connect(self.open_updater)
 
         b_exp = QPushButton("Експорт MP4"); b_exp.setIcon(ico_export("#ffffff")); b_exp.setObjectName("primary")

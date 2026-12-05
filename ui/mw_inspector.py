@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 
 from core.models import PAUSE, BannerProfile
-from core.timing import TAIL_GUARD_S, fit_before_tail
+from core.timing import fit_before_tail, tail_guard
 from .common import GHOST
 
 
@@ -25,7 +25,7 @@ class InspectorMixin:
         if name == "mode" and value != p.mode and self.info                 and fit_before_tail(p.start, p.duration, value, self.info.duration) is None:
             # Pause у захисному хвості / Overlay, що не доіграє до кінця відео — режим не змінюємо
             self.statusBar().showMessage(
-                f"Режим не змінено: Pause не ставиться в останні {TAIL_GUARD_S:g} с відео" if value == PAUSE else
+                f"Режим не змінено: Pause не ставиться в останні {tail_guard():g} с відео" if value == PAUSE else
                 "Режим не змінено: Overlay має доіграти до кінця відео — скоротіть появу або перенесіть раніше", 6000)
             QTimer.singleShot(0, self.refresh_inspector)          # повернути перемикач
             return

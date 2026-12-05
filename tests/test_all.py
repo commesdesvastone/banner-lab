@@ -62,7 +62,7 @@ def test_syntax_and_ui_callbacks():
         "select_placement", "on_timeline_edit", "delete_placement", "duplicate_placement",
         "delete_selected", "push_undo", "undo", "redo", "on_item_moved", "on_item_move_finished", "on_item_scaled",
         "set_center_guides", "current_item_pos", "toggle_eyedrop", "on_color_picked", "reset_key",
-        "save_error_report", "open_log_folder",
+        "save_error_report", "open_log_folder", "open_settings",
     ]
     for m in required_mw:
         assert m in mw_methods, f"У MainWindow відсутній метод {m}!"

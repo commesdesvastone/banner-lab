@@ -41,7 +41,7 @@ class ActionsMixin:
             self._upd_text = "Оновити"; self.btn_update.setText(self._upd_text)
             self.btn_update.setIcon(ico_update("#544f63"))
             self.btn_update.setObjectName("ghost")
-            self.btn_update.setToolTip(f"Оновлень немає (v{APP_VERSION}). Налаштування: Проєкт ▾")
+            self.btn_update.setToolTip(f"Оновлень немає (v{APP_VERSION}). Налаштування: Меню ▾ → Налаштування…")
         self.btn_update.style().unpolish(self.btn_update)
         self.btn_update.style().polish(self.btn_update)
         self._adapt_header()
@@ -93,6 +93,9 @@ class ActionsMixin:
         if not self.info:
             show_notice(self, "Експорт", "Завантажте відео та додайте плашку (кнопка «➜ Додати» біля профілю).", "info"); return
         default = str(Path(self.project.video_path).with_name(Path(self.project.video_path).stem + "_banners.mp4"))
+        folder = self._settings.get("export_folder", "")          # Налаштування → Експорт → Папка за замовчуванням
+        if folder and os.path.isdir(folder):
+            default = os.path.join(folder, Path(default).name)
         out, _ = QFileDialog.getSaveFileName(self, "Зберегти готове відео", default, "MP4 (*.mp4)")
         if not out: return
         if not out.lower().endswith(".mp4"): out += ".mp4"
@@ -112,7 +115,8 @@ class ActionsMixin:
             except Exception:
                 warnings = []
         dlg = ExportDialog(self, files, dict(self.library.profiles), saved_map, used_profs, single_out=single_out,
-                           ui_state=self._ui_state, warnings=warnings, keep_empty=keep_empty)
+                           ui_state=self._ui_state, warnings=warnings, keep_empty=keep_empty,
+                           settings=self._settings)
         dlg.exec()
         self._save_state()
 

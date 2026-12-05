@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFileDialog
 from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
 from core.pattern import auto_fill_profile
-from core.timing import TAIL_GUARD_S, clamp_duration, place_manual
+from core.timing import clamp_duration, place_manual, tail_guard
 from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
 
@@ -260,7 +260,7 @@ class ProjectMixin:
                                 max_duration=self._banner_max_dur(p))
         if not pls:
             self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
-                                         f"(Pause — не в останні {TAIL_GUARD_S:g} с; Overlay має доіграти до кінця)", 6000)
+                                         f"(Pause — не в останні {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
             return 0
         self.push_undo()
         if p.auto_replace:
@@ -301,7 +301,7 @@ class ProjectMixin:
         return self.fill_profile_full(p) > 0
 
     def _place_manual(self, start: float, duration: float, mode: str) -> tuple[float, float] | None:
-        """Ручне додавання (core.timing.place_manual): Pause — не в останні TAIL_GUARD_S с відео;
+        """Ручне додавання (core.timing.place_manual): Pause — не в останні tail_guard() с відео;
         Overlay — зсувається раніше, щоб доіграти до кінця відео. Відмова — повідомлення в рядку стану."""
         if not self.info:
             return start, duration
@@ -315,7 +315,7 @@ class ProjectMixin:
     @staticmethod
     def placement_refusal(mode: str) -> str:
         if mode == PAUSE:
-            return f"Плашку не додано: Pause не ставиться в останні {TAIL_GUARD_S:g} с відео"
+            return f"Плашку не додано: Pause не ставиться в останні {tail_guard():g} с відео"
         return "Плашку не додано: Overlay довший за саме відео"
 
     def delete_placement(self, pid):

@@ -132,7 +132,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         tl_on = True                                   # редизайн: таймлайн завжди видимий
         self.btn_tl_toggle.setChecked(tl_on); self.toggle_timeline(tl_on)
 
-        if self._ui_state.get("compact", True):
+        from core.settings import load_settings, launch_compact
+        self._settings = load_settings()
+        if launch_compact(self._settings, self._ui_state.get("compact", True)):   # Налаштування → «Запуск програми»
             self.btn_compact.setChecked(True)
             self.toggle_compact(True)
 
@@ -142,13 +144,15 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             done = Signal(object)
         self._upd_sig = _UpdSig(self)
         self._upd_sig.done.connect(self._on_silent_update)
-        QTimer.singleShot(1500, self.check_updates_silent)
-        # автозбереження раз на хвилину (лише якщо є незбережені зміни) і пропозиція відновити після збою
-        self._autosave_timer = QTimer(self); self._autosave_timer.setInterval(60_000)
-        self._autosave_timer.timeout.connect(self._autosave); self._autosave_timer.start()
+        if self._settings.get("auto_update_check", True):        # Налаштування → Загальне
+            QTimer.singleShot(1500, self.check_updates_silent)
+        # автозбереження (інтервал — Налаштування → Загальне; лише якщо є незбережені зміни) і відновлення після збою
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._autosave)
         QTimer.singleShot(700, self._offer_recovery)
         self._upd_timer = QTimer(self); self._upd_timer.setInterval(6 * 60 * 60 * 1000)  # раз на 6 год (GitHub API: 60 запитів/год без токена)
-        self._upd_timer.timeout.connect(self.check_updates_silent); self._upd_timer.start()
+        self._upd_timer.timeout.connect(self.check_updates_silent)
+        self.apply_settings(self._settings)
 
     def _save_state(self):
         # оновлюємо, а не перезаписуємо: інші модулі (експорт, оновлення, останні проєкти) теж зберігають сюди
@@ -198,6 +202,33 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         if hasattr(self, "act_compact"):
             self.act_compact.blockSignals(True); self.act_compact.setChecked(on); self.act_compact.blockSignals(False)
         self._save_state()
+
+    def open_settings(self):
+        """Меню ▾ → «Налаштування…» (Ctrl+,): одне окреме вікно з налаштуваннями програми.
+        «Застосувати» і «OK» зберігають і одразу застосовують (apply_settings), «Скасувати» закриває без змін."""
+        from .dialogs import SettingsDialog
+        d = SettingsDialog(self)
+        d.applied.connect(self.apply_settings)
+        if d.exec():
+            self.statusBar().showMessage("Налаштування збережено", 2500)
+
+    def apply_settings(self, s: dict):
+        """Застосувати налаштування програми без перезапуску (крім режиму запуску — він діє з наступного старту)."""
+        from core.settings import apply_core_settings
+        self._settings = dict(s)
+        apply_core_settings(s)                       # хвіст Pause (core/timing) і апаратне прискорення (exporter)
+        sec = int(s.get("autosave_s", 60))
+        if sec > 0:
+            self._autosave_timer.start(sec * 1000)
+        else:
+            self._autosave_timer.stop()
+        if s.get("auto_update_check", True):
+            if not self._upd_timer.isActive():
+                self._upd_timer.start()
+        else:
+            self._upd_timer.stop()
+        if hasattr(self, "timeline"):
+            self.timeline.update()                   # заборонена зона хвоста на таймлайні
 
     def tools_col_set(self, visible: bool):
         """Колонка Safe-zone / Fit / Прибрати біля прев'ю (у компактному режимі ховаємо — мало місця)."""

@@ -121,6 +121,39 @@ def save_cached(key: tuple, clip: KeyedClip, directory: Path | None = None,
     _evict(d, limit, keep=name)
 
 
+def disk_cache_size(directory: Path | None = None) -> int:
+    """Скільки байтів займає дисковий кеш кадрів прев'ю (Налаштування → Сховище)."""
+    d = directory or _disk_dir()
+    total = 0
+    for f in d.iterdir() if d.exists() else ():
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def clear_disk_cache(directory: Path | None = None) -> tuple[int, int]:
+    """Видалити файли дискового кешу кадрів. Повертає (звільнено байтів, скільки файлів кадрів пропущено).
+    Файли, відкриті зараз прев'ю (mmap), Windows не дає видалити — їх пропускаємо, кеш перебудується сам."""
+    d = directory or _disk_dir()
+    freed = skipped = 0
+    files = [f for f in d.iterdir() if f.is_file()] if d.exists() else []
+    # спершу кадри (.npy), потім описи (.json) — опис зайнятого кліпу лишаємо, щоб _evict його бачив
+    for f in sorted(files, key=lambda f: f.suffix == ".json"):
+        if f.suffix == ".json" and f.with_suffix(".npy").exists():
+            continue
+        try:
+            size = f.stat().st_size
+            f.unlink()
+            freed += size
+        except OSError:
+            skipped += 1
+    _log.info("Кеш прев'ю очищено: %.1f МБ, пропущено файлів: %d", freed / 1e6, skipped)
+    return freed, skipped
+
+
 def _evict(d: Path, limit: int, keep: str = "") -> None:
     entries = []
     for m in d.glob("*.json"):

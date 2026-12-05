@@ -9,7 +9,8 @@ import math
 from dataclasses import dataclass
 from .models import PAUSE
 
-TAIL_GUARD_S = 15.0          # в останні 15 с відео не ставимо плашки Pause (Overlay — будь-де, якщо вміщається до кінця)
+TAIL_GUARD_S = 15.0          # типово: в останні 15 с відео не ставимо плашки Pause (Overlay — будь-де, якщо вміщається до кінця)
+TAIL_GUARD_RANGE = (0.0, 60.0)
 MIN_PLACE_DUR = 0.25         # коротша поява не має сенсу
 SLIDE_ANIMS = ("slide_up", "slide_down", "pop")
 
@@ -115,14 +116,30 @@ def clamp_duration(duration: float, max_len: float | None) -> float:
 
 
 # --- захисний хвіст відео -----------------------------------------------------------------
+# Довжину хвоста задає користувач (Налаштування → Плашки, core/settings.py → tail_guard_s): GUI викликає
+# set_tail_guard() під час запуску й після «Застосувати». Функції нижче без явного `guard` беруть це значення,
+# тож прев'ю, автозаповнення, пачка й експорт рахують однаково.
+_tail_guard = TAIL_GUARD_S
 
-def tail_guard_start(video_duration: float, guard: float = TAIL_GUARD_S) -> float:
+
+def set_tail_guard(seconds: float) -> None:
+    global _tail_guard
+    lo, hi = TAIL_GUARD_RANGE
+    _tail_guard = min(hi, max(lo, float(seconds)))
+
+
+def tail_guard() -> float:
+    """Поточна довжина захисного хвоста для Pause, с."""
+    return _tail_guard
+
+
+def tail_guard_start(video_duration: float, guard: float | None = None) -> float:
     """Найпізніший допустимий момент: усе, що після нього, — заборонена зона."""
-    return max(0.0, video_duration - guard)
+    return max(0.0, video_duration - (_tail_guard if guard is None else guard))
 
 
 def fit_before_tail(start: float, duration: float, mode: str, video_duration: float,
-                    guard: float = TAIL_GUARD_S) -> float | None:
+                    guard: float | None = None) -> float | None:
     """Чи можна поставити появу саме тут (автозаповнення, шаблони, пачка): її тривалість або None — пропустити.
     Pause зупиняє відео в момент start — start має бути до останніх `guard` секунд.
     Overlay іде поверх відео — захисного хвоста для нього немає, але він має доіграти до кінця відео повністю
@@ -135,7 +152,7 @@ def fit_before_tail(start: float, duration: float, mode: str, video_duration: fl
 
 
 def place_manual(start: float, duration: float, mode: str, video_duration: float,
-                 guard: float = TAIL_GUARD_S) -> tuple[float, float] | None:
+                 guard: float | None = None) -> tuple[float, float] | None:
     """Ручне додавання / вставка / дублювання / перетягування з бібліотеки: (start, duration) або None — відмова.
     Pause — як fit_before_tail. Overlay, що не доіграє до кінця, зсуваємо раніше, щоб закінчився рівно з відео;
     якщо він довший за саме відео — відмова."""
@@ -147,7 +164,7 @@ def place_manual(start: float, duration: float, mode: str, video_duration: float
     return s, duration
 
 
-def latest_start(duration: float, mode: str, video_duration: float, guard: float = TAIL_GUARD_S) -> float:
+def latest_start(duration: float, mode: str, video_duration: float, guard: float | None = None) -> float:
     """Найпізніший початок появи (перетягування на таймлайні): Pause — до захисного хвоста,
     Overlay — так, щоб доіграв до кінця відео."""
     if mode == PAUSE:
