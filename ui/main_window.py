@@ -17,6 +17,7 @@ from .dialogs import show_notice, ask_confirm
 from core.updater import DEFAULT_REPO
 from .proxy import ProxyManager
 from .common import GHOST
+from .icons import ico_fullscreen
 from .mw_build import BuildMixin
 from .mw_library import LibraryMixin
 from .mw_queue import QueueMixin
@@ -217,7 +218,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
                 b.show()
             self._fs_prev_state = self.windowState()
             self.phone_frame.setMaximumWidth(16777215)
-            self.btn_fullscreen.setText("Вийти (Esc)")
+            self.btn_fullscreen.setIcon(ico_fullscreen(True)); self.btn_fullscreen.setToolTip("Вийти з повного екрана (Esc / F)")
             self.showFullScreen()
         else:
             for w in getattr(self, "_fs_hidden", []):
@@ -225,7 +226,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self._fs_hidden = []
             self.tools_col_set(not self._compact)
             self.phone_frame.setMaximumWidth(540)
-            self.btn_fullscreen.setText("На весь екран (F)")
+            self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setToolTip("На весь екран (F)")
             prev = getattr(self, "_fs_prev_state", Qt.WindowState.WindowNoState)
             if prev & Qt.WindowState.WindowMaximized:
                 self.showMaximized()

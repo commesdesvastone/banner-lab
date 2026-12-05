@@ -175,3 +175,18 @@ def ico_arrow_right(color: str = "#ff5c85") -> QIcon:
     p.drawPolyline([QPointF(18, 9.5), QPointF(25, 16), QPointF(18, 22.5)])
     p.end()
     return QIcon(pm)
+
+
+def ico_fullscreen(exit_: bool = False, color: str = "#ffffff") -> QIcon:
+    """Дві діагональні стрілки: назовні — «на весь екран», всередину — «вийти»."""
+    pm, p = _canvas(32)
+    pen = QPen(QColor(color), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    if not exit_:
+        p.drawLine(QPointF(18, 14), QPointF(25, 7)); p.drawPolyline([QPointF(19, 7), QPointF(25, 7), QPointF(25, 13)])
+        p.drawLine(QPointF(14, 18), QPointF(7, 25)); p.drawPolyline([QPointF(7, 19), QPointF(7, 25), QPointF(13, 25)])
+    else:
+        p.drawLine(QPointF(25, 7), QPointF(18, 14)); p.drawPolyline([QPointF(18, 8), QPointF(18, 14), QPointF(24, 14)])
+        p.drawLine(QPointF(7, 25), QPointF(14, 18)); p.drawPolyline([QPointF(8, 18), QPointF(14, 18), QPointF(14, 24)])
+    p.end()
+    return QIcon(pm)

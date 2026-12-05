@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
 from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
-from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_wand, ico_info
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_wand, ico_info, ico_fullscreen
 from .common import spin, ProfileListWidget, VideoDropOverlay
 
 
@@ -215,14 +215,21 @@ class BuildMixin:
             _b.setObjectName("tool")
         self.btn_safe_zone.setText("Safe-zone"); self.btn_clear_v.setText("Прибрати")
         # Повноекранне прев'ю — та сама сцена й ті самі шари плашок: перетягування, кути-ресайз, Safe-zone
-        self.btn_fullscreen = QPushButton("На весь екран (F)"); self.btn_fullscreen.setObjectName("tool")
-        self.btn_fullscreen.setCheckable(True)
-        self.btn_fullscreen.setToolTip("Прев'ю на весь екран: тягніть плашку, кути — розмір. Вихід — Esc або F")
+        # кнопка-значок у правому верхньому куті кадру (як у макеті)
+        self.btn_fullscreen = QToolButton(); self.btn_fullscreen.setObjectName("fs_corner")
+        self.btn_fullscreen.setCheckable(True); self.btn_fullscreen.setFixedSize(36, 36)
+        self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setIconSize(QSize(20, 20))
+        self.btn_fullscreen.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fullscreen.setAccessibleName("На весь екран")
+        self.btn_fullscreen.setToolTip("На весь екран (F)")
+        self.btn_fullscreen.setStyleSheet(
+            "QToolButton#fs_corner { background:rgba(201,160,72,0.92); border:0; border-radius:9px; }"
+            "QToolButton#fs_corner:hover { background:rgba(222,180,88,1.0); }")
         self.btn_fullscreen.toggled.connect(self.set_preview_fullscreen)
         QShortcut(QKeySequence(Qt.Key.Key_F), self, activated=self.btn_fullscreen.toggle)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=lambda: self.btn_fullscreen.setChecked(False))
         self.tools_col = QVBoxLayout(); self.tools_col.setSpacing(6)
-        for _b in (self.btn_fullscreen, self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
+        for _b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
             _b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed); self.tools_col.addWidget(_b)
         self.tools_col.addStretch(1)
 
@@ -236,6 +243,10 @@ class BuildMixin:
         self.pause_badge = QLabel("", view_wrap); self.pause_badge.setObjectName("badge")
         self.pause_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.pause_badge.move(10, 10); self.pause_badge.hide()
+        fs_box = QWidget(); fs_lay = QHBoxLayout(fs_box); fs_lay.setContentsMargins(0, 10, 10, 0)
+        fs_lay.addWidget(self.btn_fullscreen)
+        vw_lay.addWidget(fs_box, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        fs_box.raise_()
         pf_lay.addWidget(view_wrap, 1)
 
         self.seek_slider = QSlider(Qt.Orientation.Horizontal); self.seek_slider.setRange(0, 1000)
