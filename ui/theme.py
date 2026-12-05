@@ -149,8 +149,8 @@ QMainWindow[compact="true"] QPushButton#play { border-radius:17px; }
 QPushButton#tool { background:transparent; border:1px solid #262230; color:#b9b4c6; border-radius:7px; padding:4px 10px; font-size:12px; min-height:22px; }
 QPushButton#tool:hover { border-color:#3a2f45; color:#ffffff; }
 QPushButton#tool:checked { background:rgba(255,46,99,0.12); border-color:#3a2f45; color:#ff7a9b; }
-QToolButton#fs_corner { background:rgba(17,15,22,0.82); border:1px solid #262230; border-radius:7px; }
-QToolButton#fs_corner:hover { border-color:#3a2f45; background:rgba(17,15,22,0.92); }
+QToolButton#fs_corner { background:transparent; border:1px solid #262230; border-radius:7px; }
+QToolButton#fs_corner:hover { border-color:#3a2f45; }
 QToolButton#fs_corner:pressed, QToolButton#fs_corner:checked { background:rgba(255,46,99,0.12); border-color:#3a2f45; }
 QLabel#badge { background:rgba(0,0,0,0.62); color:#ffffff; border-radius:6px; padding:3px 8px; font-size:11px; font-weight:700; }
 QPushButton#segbig { background:transparent; border:1px solid #262230; color:#b9b4c6; border-radius:8px; padding:7px 10px; font-weight:600; }

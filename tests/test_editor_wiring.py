@@ -127,6 +127,23 @@ w.btn_safe_zone.setChecked(True); assert w.safe_zone.isVisible(); w.btn_safe_zon
 w.btn_fullscreen.setChecked(False); app.processEvents()
 assert not w._preview_fs and w.left_card.isVisible() and w.right_card.isVisible() and w.tl_wrap.isVisible()
 print("[OK] fullscreen preview edits the same banner (drawn once), Safe-zone, exit restores panels")
+# --- кнопка «На весь екран» — у колонці інструментів, не поверх кадру й Safe-zone (і в звичайному, і на весь екран)
+from PySide6.QtCore import QRect
+def _frame_rect_global():
+    r = w.view.mapFromScene(w.scene.sceneRect()).boundingRect()
+    return QRect(w.view.viewport().mapToGlobal(r.topLeft()), r.size())
+def _btn_rect_global():
+    b = w.btn_fullscreen; return QRect(b.mapToGlobal(QPoint(0, 0)), b.size())
+w.btn_safe_zone.setChecked(True)
+for fs in (False, True):
+    w.btn_fullscreen.setChecked(fs); app.processEvents(); QTest.qWait(120); w._fit_preview(); app.processEvents()
+    assert w.btn_fullscreen.isVisible(), ("кнопка видима", fs)
+    assert w.btn_fullscreen.parent() is not w.view and not w.view.isAncestorOf(w.btn_fullscreen)
+    fr, br = _frame_rect_global(), _btn_rect_global(); print("fullscreen", fs, "frame", fr, "button", br)
+    assert not fr.intersects(br), ("кнопка перекриває кадр", fs, fr, br)
+    assert w.tools_col.indexOf(w.btn_fullscreen) == 0
+w.btn_fullscreen.setChecked(False); w.btn_safe_zone.setChecked(False); app.processEvents()
+print("[OK] fullscreen button lives in the tool column, never over the frame / Safe-zone")
 # --- ручне додавання в останні 12 с відео — відмова
 assert w._fit_manual(w.info.duration - 1.0, 2.0, OVERLAY) is None
 print("[OK] manual placement refused inside the tail guard")
