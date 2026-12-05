@@ -104,10 +104,10 @@ def test_models_and_store():
 
 def test_patterns_and_autofill():
     prof = BannerProfile(name="B", default_duration=6.0, auto_start=5.0, auto_gap_min=10.0, auto_gap_max=15.0)
-    pls_p = auto_fill_profile(prof, 60.0, PAUSE)
+    pls_p = auto_fill_profile(prof, 100.0, PAUSE)
     assert len(pls_p) >= 3
     for a, b in zip(pls_p, pls_p[1:]):
-        assert 10.0 <= round(b.start - a.start, 2) <= 15.0
+        assert 10.0 <= round(b.start - (a.start + a.duration), 2) <= 15.0     # «пауза між» — від кінця попередньої
 
     pls_o = auto_fill_profile(prof, 60.0, OVERLAY)
     assert len(pls_o) >= 2

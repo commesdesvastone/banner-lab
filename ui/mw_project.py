@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFileDialog
 from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
 from core.batch import fill_profile_on_video
-from core.timing import clamp_duration, place_manual, tail_guard
+from core.timing import clamp_duration, overlaps, place_manual, place_pause_free, tail_guard
 from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
 from core.applog import get_logger
@@ -129,7 +129,8 @@ class ProjectMixin:
         new = []
         for p in src:
             c = copy.deepcopy(p); c.id = new_id()
-            placed = self._place_manual(round(t0 + p.start - base, 2), c.duration, c.mode)
+            placed = self._place_manual(round(t0 + p.start - base, 2), c.duration, c.mode,
+                                        extra=[(x.start, x.duration) for x in new if x.mode == PAUSE])
             if placed is not None:
                 c.start, c.duration = placed; new.append(c)
         if not new:
@@ -338,6 +339,11 @@ class ProjectMixin:
                 base = self.project.placements if cur else self._queue_placements.get(path, [])
                 if p.auto_replace:
                     base = [x for x in base if x.profile_id != p.id]
+                # нові Pause не накладаються на Pause, що вже лишаються на відео (інші плашки)
+                kept = [(x.start, x.duration) for x in base if x.mode == PAUSE]
+                pls = [x for x in pls if x.mode != PAUSE or not overlaps(x.start, x.duration, kept)]
+                if not pls:
+                    continue
                 new_map[path] = copy.deepcopy(base) + pls
                 added += len(pls)
         finally:
@@ -345,7 +351,7 @@ class ProjectMixin:
                 QApplication.restoreOverrideCursor()
         if not added:
             self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
-                                         f"(Pause — не в останні {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
+                                         f"(Pause — має закінчитися до останніх {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
             return 0
         self.push_undo(batch=batch)
         for path, pls in new_map.items():
@@ -400,22 +406,33 @@ class ProjectMixin:
             self.current_profile_id = p.id; self.refresh_profiles()
         return self.fill_profile_full(p) > 0
 
-    def _place_manual(self, start: float, duration: float, mode: str) -> tuple[float, float] | None:
-        """Ручне додавання (core.timing.place_manual): Pause — не в останні tail_guard() с відео;
-        Overlay — зсувається раніше, щоб доіграти до кінця відео. Відмова — повідомлення в рядку стану."""
+    def _pause_spans(self, exclude=()) -> list:
+        """(start, duration) усіх Pause поточного відео, крім exclude (id)."""
+        return [(q.start, q.duration) for q in self.project.placements if q.mode == PAUSE and q.id not in exclude]
+
+    def _place_manual(self, start: float, duration: float, mode: str, extra=()) -> tuple[float, float] | None:
+        """Ручне додавання / вставка / дублювання (core.timing): Pause — має закінчитися до останніх tail_guard() с
+        відео й не накладатися на інші Pause (зсуваємо пізніше); Overlay — зсувається раніше, щоб доіграти до кінця
+        відео. extra — ще (start, duration) Pause, які додаються разом (вставка кількох). Відмова — рядок стану."""
         if not self.info:
             return start, duration
-        placed = place_manual(start, duration, mode, self.info.duration)
+        if mode == PAUSE:
+            placed = place_pause_free(start, duration, self._pause_spans() + list(extra), self.info.duration)
+        else:
+            placed = place_manual(start, duration, mode, self.info.duration)
         if placed is None:
             self.statusBar().showMessage(self.placement_refusal(mode), 5000)
         elif abs(placed[0] - start) > 0.005:
-            self.statusBar().showMessage(f"Overlay зсунуто на {placed[0]:.2f} с, щоб доіграв до кінця відео", 4000)
+            self.statusBar().showMessage(
+                f"Pause зсунуто на {placed[0]:.2f} с, щоб не накладалась на іншу Pause" if mode == PAUSE else
+                f"Overlay зсунуто на {placed[0]:.2f} с, щоб доіграв до кінця відео", 4000)
         return placed
 
     @staticmethod
     def placement_refusal(mode: str) -> str:
         if mode == PAUSE:
-            return f"Плашку не додано: Pause не ставиться в останні {tail_guard():g} с відео"
+            return (f"Плашку не додано: Pause має закінчитися до останніх {tail_guard():g} с відео "
+                    "і не накладатися на іншу Pause")
         return "Плашку не додано: Overlay довший за саме відео"
 
     def delete_placement(self, pid):

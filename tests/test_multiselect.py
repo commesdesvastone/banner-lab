@@ -37,7 +37,7 @@ def wait(n=8):
 w = MainWindow(); w.resize(1400, 900); w.show(); wait()
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
-p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 6.0, 6.0, 3.0, 2.0
+p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 4.0, 4.0, 3.0, 2.0
 w.open_single_video(V); wait()
 w.fill_profile_full(p); wait()
 pls = sorted(w.project.placements, key=lambda x: x.start)
@@ -148,6 +148,20 @@ assert abs(pls[1].cx - (r1["cx"] - 0.1)) < 1e-6 and abs(pls[1].cy - (r1["cy"] + 
 w.on_item_scaled(pls[0].id, r0["scale"] * 1.5)
 assert abs(pls[1].scale - r1["scale"] * 1.5) < 1e-6
 assert pls[2].cx is None or abs(pls[2].resolved(prof)["cx"] - r0["cx"]) < 1e-6, "невибрана не рухається"
+# Pause не накладаються: перетягування на сусідню Pause повертається, старт в інспекторі — відмова, додавання — зсув
+pz = sorted((x for x in w.project.placements if x.mode == PAUSE), key=lambda x: x.start)
+a2, b2 = pz[-2], pz[-1]
+s_a2 = a2.start
+w.select_placement(a2.id); wait()
+st = center(a2); dx = int((b2.start - a2.start - 1.0) * tl.pps)
+QTest.mousePress(tl, L, NO, st); QTest.mouseMove(tl, QPoint(st.x() + dx, st.y()))
+QTest.mouseRelease(tl, L, NO, QPoint(st.x() + dx, st.y())); wait()
+assert a2.start == s_a2 and "накладатися" in w.statusBar().currentMessage(), (a2.start, s_a2)
+w.s_start.setValue(b2.start + 0.5); wait()
+assert w.placement_by_id(a2.id).start == s_a2, "старт на іншій Pause — не змінено"
+placed = w._place_manual(round(a2.start + 1.0, 2), 1.0, PAUSE)
+assert placed is not None and not any(x.mode == PAUSE and placed[0] < x.start + x.duration - 1e-6
+                                      and x.start < placed[0] + 1.0 - 1e-6 for x in w.project.placements), placed
 print("[OK] multi-select: Ctrl/Shift+click, band, Ctrl+A, group drag (tail-safe, one undo), delete, copy/paste, "
       "inspector and on-frame drag apply to all selected")
 os._exit(0)

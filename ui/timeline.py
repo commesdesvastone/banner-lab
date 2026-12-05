@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal, QRectF, QRect, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QPolygonF, QPixmap, QPainterPath
 from PySide6.QtWidgets import QWidget, QMenu
 from core.models import PAUSE
-from core.timing import latest_start
+from core.timing import latest_start, overlaps, tail_guard_start
 
 LEFT, EDGE = 84, 7          # LEFT: колонка з назвами доріжок (Відео / Pause / Overlay)
 C_PAUSE = (QColor("#ff4777"), QColor("#d91b4c"))
@@ -30,6 +30,7 @@ class TimelineWidget(QWidget):
     clearAllRequested = Signal()
     undoSnapshotRequested = Signal()       # перед перетягуванням появи — знімок для Ctrl+Z
     multiSelectRequested = Signal(list, object)   # ids, головна: Ctrl/Shift+клік, рамка
+    hintRequested = Signal(str)            # пояснення в рядку стану (напр. чому перетягування скасовано)
 
     def __init__(self, ctx):
         """ctx: ui.editor_api.EditorContext — лише читання стану; дії йдуть сигналами."""
@@ -373,6 +374,8 @@ class TimelineWidget(QWidget):
                     raw_e = max(d["start"] + 0.1, raw_e)
                 if self.ctx.info and p.mode != PAUSE:     # Overlay не довший за решту відео
                     raw_e = min(raw_e, max(d["start"] + 0.1, self.ctx.info.duration))
+                elif self.ctx.info:                       # Pause закінчується до захисного хвоста
+                    raw_e = min(raw_e, max(d["start"] + 0.1, tail_guard_start(self.ctx.info.duration)))
                 p.duration = round(raw_e - d["start"], 2)
             else:
                 end = d["start"] + d["dur"]
@@ -414,7 +417,25 @@ class TimelineWidget(QWidget):
             if d.get("group") and abs(e.position().x() - d["x0"]) < 2:
                 # клік без перетягування по одній із вибраних — лишити вибраною лише її
                 self.multiSelectRequested.emit([d["id"]], d["id"])
+            self._undo_pause_overlap(d)
             self.refresh(); self.editFinished.emit()
+
+    def _undo_pause_overlap(self, d: dict):
+        """Pause не накладаються: якщо перетягнута / розтягнута Pause налізла на іншу — повертаємо як було."""
+        group = d.get("group") or {d["id"]: (d["start"], d["dur"], None)}
+        moved = [q for q in (self.ctx.placement_by_id(i) for i in group) if q is not None]
+        others = [(q.start, q.duration) for q in self.ctx.project.placements
+                  if q.mode == PAUSE and q.id not in group]
+        if not any(q.mode == PAUSE and overlaps(q.start, q.duration, others) for q in moved):
+            return
+        for q in moved:
+            s0, du, _mo = group[q.id]
+            q.start = s0
+            if q.id == d["id"]:
+                q.duration = d["dur"]
+            elif du is not None:
+                q.duration = du
+        self.hintRequested.emit("Pause не може накладатися на іншу Pause — повернуто на місце")
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:

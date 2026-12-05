@@ -50,10 +50,10 @@ assert timing.tail_guard() == 30.0 and timing.tail_guard_start(60.0) == 30.0
 assert timing.fit_before_tail(40.0, 3.0, PAUSE, 60.0) is None, "Pause у новому хвості 30 с — не ставиться"
 assert timing.place_manual(40.0, 3.0, PAUSE, 60.0) is None
 assert timing.place_manual(40.0, 3.0, OVERLAY, 60.0) == (40.0, 3.0), "Overlay хвіст не стосується"
-assert abs(timing.latest_start(3.0, PAUSE, 60.0) - 29.99) < 1e-9
+assert abs(timing.latest_start(3.0, PAUSE, 60.0) - 27.0) < 1e-9, "Pause має закінчитися до хвоста"
 assert timing.fit_before_tail(40.0, 3.0, PAUSE, 60.0, guard=15.0) == 3.0, "явний guard має пріоритет"
 apply_core_settings({"tail_guard_s": 0})
-assert timing.place_manual(59.0, 3.0, PAUSE, 60.0) == (59.0, 3.0), "0 — без обмеження"
+assert timing.place_manual(57.0, 3.0, PAUSE, 60.0) == (57.0, 3.0), "0 — без хвоста (лише до кінця відео)"
 from core.pattern import auto_fill_profile
 from core.models import BannerProfile
 prof = BannerProfile(name="P", path="x.mp4", default_duration=5.0, auto_gap_min=4.0, auto_gap_max=4.0,

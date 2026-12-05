@@ -141,11 +141,14 @@ def tail_guard_start(video_duration: float, guard: float | None = None) -> float
 def fit_before_tail(start: float, duration: float, mode: str, video_duration: float,
                     guard: float | None = None) -> float | None:
     """Чи можна поставити появу саме тут (автозаповнення, шаблони, пачка): її тривалість або None — пропустити.
-    Pause зупиняє відео в момент start — start має бути до останніх `guard` секунд.
+    Pause — уся поява, як її видно на таймлайні (start … start + duration), має закінчитися до останніх
+    `guard` секунд відео: не починатися й не заходити в захисний хвіст.
     Overlay іде поверх відео — захисного хвоста для нього немає, але він має доіграти до кінця відео повністю
     (start + duration ≤ кінця відео); обрізати Overlay не можна."""
     if mode == PAUSE:
-        return None if start >= tail_guard_start(video_duration, guard) - 1e-6 else duration
+        if start < -1e-6 or start + duration > tail_guard_start(video_duration, guard) + 1e-6:
+            return None
+        return duration
     if start < -1e-6 or duration < MIN_PLACE_DUR or start + duration > video_duration + 1e-3:
         return None
     return duration
@@ -165,8 +168,31 @@ def place_manual(start: float, duration: float, mode: str, video_duration: float
 
 
 def latest_start(duration: float, mode: str, video_duration: float, guard: float | None = None) -> float:
-    """Найпізніший початок появи (перетягування на таймлайні): Pause — до захисного хвоста,
+    """Найпізніший початок появи (перетягування на таймлайні): Pause — щоб закінчилась до захисного хвоста,
     Overlay — так, щоб доіграв до кінця відео."""
     if mode == PAUSE:
-        return max(0.0, tail_guard_start(video_duration, guard) - 0.01)
+        return max(0.0, round(tail_guard_start(video_duration, guard) - duration, 2))
     return max(0.0, video_duration - duration)
+
+
+def overlaps(start: float, duration: float, others) -> bool:
+    """Чи перетинається відрізок [start, start + duration) з будь-яким із others = [(start, duration), …]."""
+    end = start + duration
+    return any(start < s + d - 1e-6 and s < end - 1e-6 for s, d in others)
+
+
+def place_pause_free(start: float, duration: float, others, video_duration: float,
+                     guard: float | None = None) -> tuple[float, float] | None:
+    """Ручне додавання / вставка Pause: не накладатися на інші Pause (others = [(start, duration), …]) —
+    зсуваємо пізніше, одразу після тієї, на яку налізла; і не заходити в захисний хвіст. None — відмова."""
+    s = max(0.0, start)
+    for _ in range(len(others) + 1):
+        hit = [(o_s, o_d) for o_s, o_d in others if s < o_s + o_d - 1e-6 and o_s < s + duration - 1e-6]
+        if not hit:
+            break
+        s = round(max(o_s + o_d for o_s, o_d in hit), 2)
+    else:
+        return None
+    if fit_before_tail(s, duration, PAUSE, video_duration, guard) is None:
+        return None
+    return s, duration

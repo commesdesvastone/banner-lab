@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 
 from core.models import PAUSE, REMEMBER_KEYS, BannerProfile, remember_use
-from core.timing import fit_before_tail, tail_guard
+from core.timing import fit_before_tail, overlaps, tail_guard
 from .common import GHOST
 from .timeline import fmt_time
 
@@ -41,14 +41,20 @@ class InspectorMixin:
                     prof.auto_mode = value
                     self.library.save()
             return
-        if name == "mode" and value != p.mode and self.info                 and fit_before_tail(p.start, p.duration, value, self.info.duration) is None:
+        if name == "mode" and value != p.mode and self.info and fit_before_tail(p.start, p.duration, value, self.info.duration) is None:
             # Pause у захисному хвості / Overlay, що не доіграє до кінця відео — режим не змінюємо
             self.statusBar().showMessage(
-                f"Режим не змінено: Pause не ставиться в останні {tail_guard():g} с відео" if value == PAUSE else
+                f"Режим не змінено: Pause має закінчитися до останніх {tail_guard():g} с відео" if value == PAUSE else
                 "Режим не змінено: Overlay має доіграти до кінця відео — скоротіть появу або перенесіть раніше", 6000)
             QTimer.singleShot(0, self.refresh_inspector)          # повернути перемикач
             return
         group = [q for q in self.selected_placements() if q.id != GHOST and q is not p]
+        if name in ("start", "duration", "mode") and self.info and self._pause_conflict(p, group, name, value):
+            self.statusBar().showMessage(
+                f"Не змінено: Pause має закінчитися до останніх {tail_guard():g} с відео "
+                "і не накладатися на іншу Pause", 6000)
+            QTimer.singleShot(0, self.refresh_inspector)
+            return
         if name == "start" and group:                     # кілька вибраних: зсуваємо всі на ту саму різницю
             delta = value - p.start
             for q in group:
@@ -61,6 +67,32 @@ class InspectorMixin:
         setattr(p, name, value); self.mark_dirty()
         if name in ("mode", "profile_id", "start", "duration"): self.timeline.refresh()
         if name in ("profile_id",): self.current_profile_id = value; self.refresh_profiles(); self.refresh_all()
+
+    def _pause_conflict(self, p, group: list, name: str, value) -> bool:
+        """Чи порушить зміна старту / тривалості / режиму правила Pause: закінчитися до захисного хвоста
+        і не накладатися на іншу Pause (core.timing)."""
+        vd = self.info.duration
+        spans = []
+        for q in [p] + group:
+            s0, d0, m0 = q.start, q.duration, q.mode
+            if name == "start":
+                s0 = value if q is p else round(max(0.0, q.start + value - p.start), 2)
+            elif name == "duration":
+                d0 = value
+            elif q is p or fit_before_tail(q.start, q.duration, value, vd) is not None:
+                m0 = value
+            spans.append((q.id, s0, d0, m0))
+        ids = {i for i, *_ in spans}
+        others = self._pause_spans(exclude=ids)
+        for i, s0, d0, m0 in spans:
+            if m0 != PAUSE:
+                continue
+            if fit_before_tail(s0, d0, PAUSE, vd) is None:
+                return True
+            rest = others + [(s1, d1) for j, s1, d1, m1 in spans if j != i and m1 == PAUSE]
+            if overlaps(s0, d0, rest):
+                return True
+        return False
 
     def set_scoped(self, name, value):
         if self._updating: return
@@ -362,6 +394,11 @@ class InspectorMixin:
             if vdur and fit_before_tail(q.start, lead.duration, lead.mode, vdur) is None:
                 skipped += 1
                 continue
+            if lead.mode == PAUSE:
+                same = self.project.placements if path == self.orig_video else self._queue_placements.get(path, [])
+                if overlaps(q.start, lead.duration, [(x.start, x.duration) for x in same if x is not q and x.mode == PAUSE]):
+                    skipped += 1
+                    continue
             q.mode, q.duration = lead.mode, lead.duration
         if all_videos and remember_use(prof, lead):
             self.library.save(); self.refresh_profiles()
@@ -370,6 +407,6 @@ class InspectorMixin:
                + (f" на {len(videos)} відео" if len(videos) > 1 else "")
                + ("; так само будуть і нові появи" if all_videos else ""))
         if skipped:
-            msg += f". Режим/тривалість не змінено для {skipped} (не вміщаються біля кінця відео)"
+            msg += f". Режим/тривалість не змінено для {skipped} (не вміщаються: кінець відео або інша Pause)"
         self._sel_snap_ids = ()                    # застосовано — новий «початковий» стан для «Скасувати зміни»
         self._after_bulk_edit(msg)

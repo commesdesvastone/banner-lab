@@ -15,7 +15,8 @@ def auto_fill_profile(
     """Автоматично розставляє плашку на всю довжину відео за налаштуваннями профілю.
     Якщо передано silence_points (паузи мовлення) і snap_radius > 0, підтягує час появи до найближчої паузи.
     max_duration — довжина кліпу плашки (core.timing.clip_play_length): поява не довша, без зациклення.
-    Pause не ставиться в останні timing.tail_guard() секунд (Налаштування → Плашки) відео; Overlay — лише якщо доіграє до кінця відео.
+    Pause має закінчитись до останніх timing.tail_guard() секунд (Налаштування → Плашки) відео; Overlay — лише якщо
+    доіграє до кінця відео. Появи не накладаються: наступна — не раніше кінця попередньої + «пауза між».
     """
     if video_duration <= 0.2:
         return []
@@ -26,13 +27,14 @@ def auto_fill_profile(
     cur = max(0.0, float(getattr(prof, "auto_start", 5.0)))
 
     out = []
-    prev_t = -1.0
     while cur < video_duration - 0.25:
         t_use = cur
+        # розумна пауза лише ВІДСУВАЄ появу пізніше (до найближчої паузи мовлення), ніколи не раніше:
+        # інакше наступна поява налазила на попередню й проміжок «пауза між» зменшувався
         if silence_points and snap_radius > 0 and cur > 0.3:
-            cands = [sp for sp in silence_points if abs(sp - cur) <= snap_radius and sp > prev_t + 0.5]
+            cands = [sp for sp in silence_points if cur - 1e-6 <= sp <= cur + snap_radius]
             if cands:
-                t_use = min(cands, key=lambda sp: abs(sp - cur))
+                t_use = min(cands)
 
         fitted = fit_before_tail(t_use, dur_base, m, video_duration)
         if fitted is None:
@@ -40,9 +42,9 @@ def auto_fill_profile(
         dur = fitted
         # позиція, розмір і ефекти — з останнього використання профілю (BannerProfile.last_used)
         out.append(placement_from_profile(prof, round(t_use, 2), round(dur, 2), m))
-        prev_t = t_use
         gap = random.uniform(g_min, g_max) if g_max > g_min else g_min
-        cur = t_use + (gap if m == PAUSE else (dur + gap))
+        # «пауза між плашками» — від КІНЦЯ попередньої появи (як видно на таймлайні) і для Pause, і для Overlay
+        cur = t_use + dur + gap
     return out
 
 
@@ -81,5 +83,5 @@ def generate(t: PatternTemplate, video_duration: float) -> list[Placement]:
             fade_out=t.fade_out or None,
         ))
         i += 1
-        cur += step_s if t.mode == PAUSE else max(step_s, dur + 0.5)
+        cur += max(step_s, dur) if t.mode == PAUSE else max(step_s, dur + 0.5)   # Pause не накладаються
     return out

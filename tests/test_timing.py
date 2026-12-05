@@ -12,7 +12,7 @@ from core.models import BannerProfile, Placement, Project, PatternTemplate, PAUS
 from core.probe import probe, find_tool
 from core.exporter import build_plan
 from core.pattern import auto_fill_profile, generate
-from core.timing import (TAIL_GUARD_S, banner_envelope, banner_opacity, clip_play_length, fit_before_tail,
+from core.timing import (TAIL_GUARD_S, overlaps, place_pause_free, banner_envelope, banner_opacity, clip_play_length, fit_before_tail,
                          latest_start, output_time, place_manual, tail_guard_start, visible_window)
 
 FF = find_tool("ffmpeg")
@@ -91,29 +91,30 @@ def test_preview_matches_export():
 def test_tail_guard():
     assert TAIL_GUARD_S == 15.0
     assert tail_guard_start(60.0) == 45.0 and tail_guard_start(8.0) == 0.0
-    # Pause: старт до останніх 15 с — можна, у зоні — відмова
-    assert fit_before_tail(44.0, 5.0, PAUSE, 60.0) == 5.0
+    # Pause: уся поява (start … start + duration) має закінчитися до останніх 15 с; заходить у зону — відмова
+    assert fit_before_tail(40.0, 5.0, PAUSE, 60.0) == 5.0
+    assert fit_before_tail(41.0, 5.0, PAUSE, 60.0) is None
     assert fit_before_tail(45.0, 5.0, PAUSE, 60.0) is None
     # Overlay: хвоста немає, але має доіграти до кінця відео повністю (не обрізається)
     assert fit_before_tail(50.0, 5.0, OVERLAY, 60.0) == 5.0
     assert fit_before_tail(55.0, 5.0, OVERLAY, 60.0) == 5.0         # закінчується рівно з відео
     assert fit_before_tail(56.0, 5.0, OVERLAY, 60.0) is None        # не доіграє — пропустити
     # ручне додавання: Pause як вище; Overlay зсувається раніше; довший за відео — відмова
-    assert place_manual(44.0, 5.0, PAUSE, 60.0) == (44.0, 5.0) and place_manual(50.0, 5.0, PAUSE, 60.0) is None
+    assert place_manual(40.0, 5.0, PAUSE, 60.0) == (40.0, 5.0) and place_manual(44.0, 5.0, PAUSE, 60.0) is None
     assert place_manual(50.0, 5.0, OVERLAY, 60.0) == (50.0, 5.0)
     assert place_manual(58.0, 5.0, OVERLAY, 60.0) == (55.0, 5.0)
     assert place_manual(2.0, 8.0, OVERLAY, 6.0) is None
     assert place_manual(5.0, 4.0, OVERLAY, 6.0) == (2.0, 4.0)       # коротке відео: Overlay можна, Pause — ні
     assert place_manual(1.0, 4.0, PAUSE, 6.0) is None
     # таймлайн: найпізніший старт
-    assert latest_start(5.0, PAUSE, 60.0) == 44.99 and latest_start(5.0, OVERLAY, 60.0) == 55.0
+    assert latest_start(5.0, PAUSE, 60.0) == 40.0 and latest_start(5.0, OVERLAY, 60.0) == 55.0
     for mode in (PAUSE, OVERLAY):
         prof = BannerProfile(name="G", path=BAN, default_duration=4.0, auto_start=2.0, auto_gap_min=3.0,
                              auto_gap_max=3.0)
         pls = auto_fill_profile(prof, 60.0, mode)
         assert pls, mode
         if mode == PAUSE:
-            assert all(p.start < 45.0 for p in pls), [p.start for p in pls]
+            assert all(p.start + p.duration <= 45.0 + 1e-6 for p in pls), [p.start for p in pls]
             assert auto_fill_profile(prof, 11.0, mode) == []       # коротке відео цілком у захисній зоні
         else:
             assert all(p.start + p.duration <= 60.0 + 1e-6 and p.duration == 4.0 for p in pls), [(p.start, p.duration) for p in pls]
@@ -122,10 +123,55 @@ def test_tail_guard():
         t = PatternTemplate(mode=mode, start=1.0, interval=5.0, duration=3.0, profile_ids=[prof.id])
         gen = generate(t, 60.0)
         if mode == PAUSE:
-            assert all(p.start < 45.0 for p in gen)
+            assert all(p.start + p.duration <= 45.0 + 1e-6 for p in gen)
+            assert not any(overlaps(a.start, a.duration, [(b.start, b.duration)]) for a, b in zip(gen, gen[1:]))
         else:
             assert all(p.start + p.duration <= 60.0 + 1e-6 for p in gen)
     print("[OK] tail guard: Pause not in the last 15 s, Overlay only if it plays to the end")
+
+
+def test_pause_tail_and_no_overlap():
+    """Баг: хвіст 10 с, відео 23.5 с, Pause 8.1 с з 5 с, пауза між 8 с → було 5.0–13.1 і 13.0–21.1
+    (друга налазила на першу і заходила в останні 10 с). Має бути одна поява."""
+    import random
+    from core.timing import set_tail_guard, tail_guard
+    old = tail_guard()
+    try:
+        set_tail_guard(10)
+        prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=5.0, auto_gap_min=8.0,
+                             auto_gap_max=8.0, auto_mode=PAUSE)
+        pls = auto_fill_profile(prof, 23.5, PAUSE, max_duration=8.1)
+        assert [(p.start, p.duration) for p in pls] == [(5.0, 8.1)], [(p.start, p.duration) for p in pls]
+        # розумна пауза не тягне появу раніше (було: паузи мовлення до «старту + пауза між» підтягували назад)
+        pls = auto_fill_profile(prof, 60.0, PAUSE, silence_points=[12.0, 20.5, 21.9, 33.0], snap_radius=1.5)
+        assert [p.start for p in pls][:2] == [5.0, 21.9], [p.start for p in pls]
+        # ручне додавання: Pause у хвості — відмова; на іншу Pause — зсув одразу за неї; немає місця — відмова
+        assert place_manual(6.0, 8.1, PAUSE, 23.5) is None
+        assert place_pause_free(3.0, 2.0, [(5.0, 8.1)], 60.0) == (3.0, 2.0)
+        assert place_pause_free(6.0, 2.0, [(5.0, 8.1)], 60.0) == (13.1, 2.0)
+        assert place_pause_free(4.0, 2.0, [(5.0, 8.1), (13.1, 3.0)], 60.0) == (16.1, 2.0)
+        assert place_pause_free(6.0, 8.1, [(5.0, 8.1)], 23.5) is None
+        # інваріант на випадкових довжинах: жодних накладань, Pause закінчується до хвоста, пауза між дотримана
+        rnd = random.Random(7)
+        for _ in range(400):
+            g = rnd.choice([0, 5, 10, 15, 30]); set_tail_guard(g)
+            vd = rnd.uniform(3.0, 180.0)
+            gmin = rnd.uniform(0.5, 12.0); gmax = gmin + rnd.choice([0.0, rnd.uniform(0.0, 8.0)])
+            pr = BannerProfile(name="R", path=BAN, default_duration=rnd.uniform(0.5, 15.0),
+                               auto_start=rnd.uniform(0.0, 20.0), auto_gap_min=gmin, auto_gap_max=gmax)
+            mode = rnd.choice([PAUSE, OVERLAY])
+            sil = sorted(rnd.uniform(0, vd) for _ in range(rnd.randint(0, 30)))
+            out = auto_fill_profile(pr, vd, mode, silence_points=sil, snap_radius=rnd.uniform(0, 3.0))
+            for a, b in zip(out, out[1:]):
+                assert b.start >= a.start + a.duration + gmin - 0.02, (vd, g, mode, [(p.start, p.duration) for p in out])
+            for p in out:
+                if mode == PAUSE:
+                    assert p.start + p.duration <= vd - g + 0.02, (vd, g, p.start, p.duration)
+                else:
+                    assert p.start + p.duration <= vd + 0.01
+    finally:
+        set_tail_guard(old)
+    print("[OK] Pause ends before the tail, appearances never overlap (23.5 s / 8.1 s / tail 10 s → one appearance)")
 
 
 def test_no_banner_loop():
@@ -196,6 +242,7 @@ def test_profile_remembers_last_use():
 if __name__ == "__main__":
     test_preview_matches_export()
     test_tail_guard()
+    test_pause_tail_and_no_overlap()
     test_no_banner_loop()
     test_old_profile_fields_ignored()
     test_profile_remembers_last_use()

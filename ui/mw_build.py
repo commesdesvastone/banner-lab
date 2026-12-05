@@ -310,6 +310,7 @@ class BuildMixin:
         self.timeline.scrubFinished.connect(lambda t: self.seek(t, throttle=False))
         self.timeline.selectionChanged.connect(self.select_placement)
         self.timeline.multiSelectRequested.connect(self.select_many)
+        self.timeline.hintRequested.connect(lambda t: self.statusBar().showMessage(t, 5000))
         self.timeline.edited.connect(self.on_timeline_edit); self.timeline.editFinished.connect(self.mark_dirty)
         self.timeline.deleteRequested.connect(self.delete_placement); self.timeline.duplicateRequested.connect(self.duplicate_placement)
         self.timeline.videoRemoveRequested.connect(self.clear_video)

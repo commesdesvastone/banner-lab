@@ -197,7 +197,7 @@ assert not w.drop_overlay.isVisible() and len(w._undo_stack) == u0 + 1, "уся 
 nodid = lambda pls: [{k: v for k, v in x.__dict__.items() if k != "id"} for x in pls]
 dropped = nodid(w.project.placements)
 print("drop fill:", [(x["start"], x["duration"], x["mode"]) for x in dropped])
-assert [x["start"] for x in dropped] == [2.0, 7.0, 12.0, 17.0, 22.0] and all(x["mode"] == "pause" for x in dropped)
+assert [x["start"] for x in dropped] == [2.0, 10.0, 18.0] and all(x["mode"] == "pause" for x in dropped)
 r = w.project.placements[0].resolved(prof)
 assert (r["cx"], r["cy"], r["scale"], r["fade_in"]) == (0.3, 0.2, 0.45, 0.4), "позиція, розмір, ефекти — з останнього використання"
 # той самий результат, що діалог → «На всю довжину відео» (той самий код)
@@ -214,7 +214,8 @@ w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), 
 assert len(w.project.placements) == before, "replace: не дублює"
 prof.auto_replace = False
 w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
-assert len(w.project.placements) == 2 * before, "без replace — додаються"
+assert len(w.project.placements) == before, "без replace: нові Pause не накладаються на наявні Pause"
+assert "немає місця" in w.statusBar().currentMessage()
 prof.auto_replace = True
 # подвійний клік по картці — те саме
 w.project.placements = []; w.refresh_all()

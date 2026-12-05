@@ -42,7 +42,7 @@ def wait(n=8):
 w = MainWindow(); w.resize(1400, 900); w.show(); wait()
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
-p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 6.0, 6.0, 3.0, 2.0
+p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 2.0, 2.0, 3.0, 2.0
 w.set_video_queue([A, B]); wait()
 w.fill_profile_full(p); wait()
 pls = sorted(w.project.placements, key=lambda x: x.start)
