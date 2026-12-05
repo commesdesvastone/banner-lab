@@ -21,8 +21,11 @@ class ProjectMixin:
     # Запис: (плашки поточного відео, вибрана, знімок пачки або None). Знімок пачки ({відео: плашки}, очищені) —
     # лише для масового видалення на всіх відео: той самий запис лежить в історії КОЖНОГО відео пачки,
     # тож один Ctrl+Z з будь-якого відео повертає все, а з історій інших відео запис зникає.
-    def push_undo(self, batch: bool = False):
-        entry = (copy.deepcopy(self.project.placements), self.selected_id, self._queue_snapshot() if batch else None)
+    def push_undo(self, batch: bool = False, queue: bool = False):
+        """batch — запис для всієї пачки (у кожній історії); queue — ще й склад черги та відкрите відео
+        (прибирання відео з черги)."""
+        entry = (copy.deepcopy(self.project.placements), self.selected_id,
+                 self._queue_snapshot(queue) if batch else None)
         self._undo_stack.append(entry)
         if len(self._undo_stack) > 50: self._undo_stack.pop(0)
         self._redo_stack.clear()
@@ -42,17 +45,20 @@ class ProjectMixin:
         self._undo_stack, self._redo_stack = self._histories.pop(new, ([], [])) if new else ([], [])
         self._sync_undo_btns()
 
-    def _queue_snapshot(self) -> tuple[dict, set]:
-        """({відео: плашки} для всієї пачки, включно з поточним відео; множина очищених відео)."""
+    def _queue_snapshot(self, queue: bool = False) -> tuple:
+        """({відео: плашки} для всієї пачки, включно з поточним відео; множина очищених відео)
+        і, якщо queue, — (склад черги, відкрите відео): щоб Ctrl+Z повернув прибране з черги відео."""
         snap = copy.deepcopy(self._queue_placements)
         if self.orig_video:
             snap[self.orig_video] = copy.deepcopy(self.project.placements)
+        if queue:
+            return snap, set(self._queue_cleared), list(self._video_queue), self.orig_video
         return snap, set(self._queue_cleared)
 
     def _restore_step(self, entry, other_stack: list, undo: bool):
         pls, sel, snap = entry
         back = (copy.deepcopy(self.project.placements), self.selected_id,
-                self._queue_snapshot() if snap is not None else None)
+                self._queue_snapshot(len(snap) > 2) if snap is not None else None)
         other_stack.append(back)
         if snap is not None:
             # масовий запис: прибрати його з історій інших відео, а зворотний — покласти їм теж
@@ -60,10 +66,29 @@ class ProjectMixin:
                 src, dst = (u, r) if undo else (r, u)
                 if any(x is entry for x in src):
                     src[:] = [x for x in src if x is not entry]; dst.append(back)
-            qmap, cleared = snap
+            qmap, cleared = snap[0], snap[1]
             self._queue_placements = copy.deepcopy(qmap); self._queue_cleared = set(cleared)
+            if len(snap) > 2:                      # склад черги й відкрите відео (прибирання з черги)
+                self._restore_queue(snap[2], snap[3], qmap, sel)
+                return
             pls = copy.deepcopy(qmap.get(self.orig_video, pls))
         self.project.placements, self.selected_id = pls, sel
+        self._sync_undo_btns(); self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+
+    def _restore_queue(self, queue: list, cur: str, qmap: dict, sel):
+        self._video_queue = list(queue)
+        if cur and cur != self.orig_video:
+            if not self.orig_video:
+                # редактор порожній (прибрали останнє відео): поточна історія і є історією цього відео
+                self._histories[cur] = (self._undo_stack, self._redo_stack)
+            self.load_video(cur, placements=qmap.get(cur, []))
+        elif not cur and self.orig_video:
+            self._switch_history(self.orig_video, "")
+            self._close_current_video()
+        else:
+            self.project.placements = copy.deepcopy(qmap.get(cur, []))
+        self._queue_idx = self._video_queue.index(cur) if cur in self._video_queue else -1
+        self.selected_id = sel
         self._sync_undo_btns(); self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
     def _sync_undo_btns(self):
@@ -372,6 +397,9 @@ class ProjectMixin:
         self.mark_dirty(); self.refresh_all()
 
     def delete_selected(self):
+        if getattr(self, "queue_list", None) is not None and self.queue_list.hasFocus() and self.queue_list.count():
+            self.remove_from_queue(max(0, self.queue_list.currentRow()))         # Delete у списку черги
+            return
         if self.selected_id and self.selected_id != GHOST: self.delete_placement(self.selected_id)
 
     def duplicate_placement(self, pid):

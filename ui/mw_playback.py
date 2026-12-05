@@ -59,8 +59,14 @@ class PlaybackMixin:
         self.mark_dirty(); self.refresh_all()
 
     def clear_video(self):
+        """Кнопка «Закрити відео»: прибрати відкрите відео з редактора (у пачці — з черги, відкриється наступне).
+        Ctrl+Z повертає його з плашками."""
         if not self.info and not self.project.video_path: return
-        self.push_undo()
+        has_q = len(self._video_queue) > 1
+        self.remove_from_queue(self._queue_idx if has_q else 0)
+
+    def _close_current_video(self):
+        """Порожній стан редактора (без відео), як на старті. Історію Ctrl+Z не чіпає."""
         self.stop_pause(); self._preroll = False
         self.main_player.stop(); self.main_player.setSource(QUrl())
         self.info = None; self.project.video_path = ""; self.orig_video = ""
@@ -73,8 +79,6 @@ class PlaybackMixin:
         self.lbl_info.setText(""); self.btn_clear_v.setEnabled(False)
         self.btn_play.setIcon(self._ico_play); self.update_time_label(0.0)
         self.timeline.set_playhead(0.0)
-        self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage("Відео прибрано", 2500)
 
     def apply_main_source(self, path, pos_ms, resume):
         use = path

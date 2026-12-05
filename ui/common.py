@@ -140,6 +140,59 @@ class ProfileListWidget(QListWidget):
 
 
 
+class QueueListWidget(QListWidget):
+    """Черга відео: × на рядку під курсором прибирає відео з черги (remove_requested(row)).
+    Клік по решті рядка — як і раніше, перехід до відео."""
+    remove_requested = Signal(int)
+    X_SIZE = 18
+
+    def __init__(self):
+        super().__init__()
+        self.setMouseTracking(True)
+        self._hover = -1
+
+    def x_rect(self, row: int) -> QRectF:
+        it = self.item(row)
+        if it is None:
+            return QRectF()
+        r = self.visualItemRect(it)
+        s = self.X_SIZE
+        return QRectF(r.right() - s - 6, r.top() + (r.height() - s) / 2, s, s)
+
+    def mouseMoveEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        row = self.row(it) if it is not None else -1
+        if row != self._hover:
+            self._hover = row; self.viewport().update()
+        over_x = row >= 0 and self.x_rect(row).contains(e.position())
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if over_x else Qt.CursorShape.ArrowCursor)
+        self.setToolTip("Прибрати з черги (Delete)" if over_x else (it.toolTip() if it is not None else ""))
+        super().mouseMoveEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = -1; self.viewport().update()
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, e):
+        it = self.itemAt(e.position().toPoint())
+        if it is not None and e.button() == Qt.MouseButton.LeftButton and self.x_rect(self.row(it)).contains(e.position()):
+            self.remove_requested.emit(self.row(it))
+            return
+        super().mousePressEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self._hover < 0 or self._hover >= self.count():
+            return
+        r = self.x_rect(self._hover)
+        g = QPainter(self.viewport()); g.setRenderHint(QPainter.RenderHint.Antialiasing)
+        g.setPen(Qt.PenStyle.NoPen); g.setBrush(QColor("#2a2433")); g.drawEllipse(r)
+        g.setPen(QPen(QColor("#ff5c85"), 1.6))
+        m = r.adjusted(5.5, 5.5, -5.5, -5.5)
+        g.drawLine(m.topLeft(), m.bottomRight()); g.drawLine(m.topRight(), m.bottomLeft())
+        g.end()
+
+
 class VideoDropOverlay(QWidget):
     """Сучасна пульсуюча анімація зони скидання відео поверх 9:16 екрана."""
     def __init__(self, parent=None):

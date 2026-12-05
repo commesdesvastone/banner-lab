@@ -119,4 +119,42 @@ w.fill_profile_full(p); k = len(w.project.placements)
 w.open_single_video(S); wait()
 assert len(w.project.placements) == k, "те саме відео ще раз — плашки лишаються"
 print("[OK] batch fill per video duration (one undo); switching videos never carries placements over")
+
+# --- прибрати відео з черги: ×, меню, Delete; Ctrl+Z повертає на те саме місце з плашками
+w.set_video_queue([A, B, C]); wait(); w.fill_profile_full(p); wait()
+saved = {v: [x.start for x in pls_of(v)] for v in (A, B, C)}
+assert "3 відео" in w.btn_export.text()
+w.remove_from_queue(1); wait()                                  # не поточне
+assert w._video_queue == [A, C] and w.orig_video == A and w._queue_idx == 0 and B not in w._queue_placements
+assert "2 відео" in w.btn_export.text() and w.queue_list.count() == 2
+w.undo(); wait()
+assert w._video_queue == [A, B, C] and w.orig_video == A and [x.start for x in pls_of(B)] == saved[B]
+w.step_queue(1); wait(); assert w.orig_video == B
+w.remove_from_queue(1); wait()                                  # поточне → відкривається наступне
+assert w._video_queue == [A, C] and w.orig_video == C and [x.start for x in w.project.placements] == saved[C]
+w.undo(); wait()
+assert w._video_queue == [A, B, C] and w.orig_video == B and [x.start for x in w.project.placements] == saved[B]
+w.redo(); wait()
+assert w._video_queue == [A, C] and w.orig_video == C
+w.undo(); wait()
+# Delete у списку черги
+w.queue_list.setFocus(); w.queue_list.setCurrentRow(2); w.delete_selected(); wait()
+assert w._video_queue == [A, B] and w.orig_video == B
+# × на рядку (клік по хрестику), а не по самому рядку
+from PySide6.QtCore import QPoint, Qt as _Qt
+r = w.queue_list.x_rect(0)
+QTest.mouseClick(w.queue_list.viewport(), _Qt.MouseButton.LeftButton, pos=QPoint(int(r.center().x()), int(r.center().y())))
+wait()
+assert w._video_queue in ([B], []) and w.orig_video == B, (w._video_queue, w.orig_video)
+# останнє відео → порожній стан; Ctrl+Z повертає
+w.remove_from_queue(0); wait()
+assert w.orig_video == "" and w.info is None and w.project.placements == [] and w.queue_list.count() == 0
+assert "MP4" in w.btn_export.text()
+w.undo(); wait()
+assert w.orig_video == B and [x.start for x in w.project.placements] == saved[B]
+# кнопка «Закрити відео» в одиночному режимі — те саме, з Ctrl+Z
+w.open_single_video(S); wait(); w.fill_profile_full(p); k = len(w.project.placements)
+w.clear_video(); wait(); assert w.orig_video == "" and w.queue_list.count() == 0
+w.undo(); wait(); assert w.orig_video == S and len(w.project.placements) == k
+print("[OK] remove video from queue: ×, Delete, current/last video, export count, undo/redo")
 os._exit(0)

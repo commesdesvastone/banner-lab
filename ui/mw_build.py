@@ -11,7 +11,7 @@ from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
 from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_info, ico_fullscreen
-from .common import spin, ProfileListWidget, VideoDropOverlay
+from .common import spin, ProfileListWidget, QueueListWidget, VideoDropOverlay
 
 
 class BuildMixin:
@@ -146,11 +146,14 @@ class BuildMixin:
             return row, lbl, b
         q_row, self.lbl_queue_h, self.btn_q_add = _sec("ЧЕРГА ВІДЕО", "Додати відео в чергу", self.add_videos_to_queue)
         lv.addLayout(q_row)
-        self.queue_list = QListWidget(); self.queue_list.setObjectName("queue")
+        self.queue_list = QueueListWidget(); self.queue_list.setObjectName("queue")
         self.queue_list.setIconSize(QSize(28, 48)); self.queue_list.setMaximumHeight(236)
         self.queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle); self.queue_list.setWordWrap(False)
         self.queue_list.itemClicked.connect(lambda it: self.step_queue(self.queue_list.row(it) - self._queue_idx))
+        self.queue_list.remove_requested.connect(self.remove_from_queue)          # × на рядку
+        self.queue_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue_list.customContextMenuRequested.connect(self.queue_context_menu)
         lv.addWidget(self.queue_list)
         self.lbl_queue_h.hide(); self.queue_list.hide(); self.btn_q_add.hide()
         p_row, self.lbl_prof_h, _b = _sec("БІБЛІОТЕКА ПЛАШОК", "Новий профіль плашки", self.new_profile)

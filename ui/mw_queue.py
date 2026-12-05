@@ -101,6 +101,47 @@ class QueueMixin:
         self.load_video(path, placements=[])
         self._refresh_queue_ui()
 
+    def queue_context_menu(self, pos):
+        it = self.queue_list.itemAt(pos)
+        if it is None:
+            return
+        from PySide6.QtWidgets import QMenu
+        m = QMenu(self)
+        row = self.queue_list.row(it)
+        m.addAction("Відкрити це відео", lambda: self.step_queue(row - self._queue_idx)).setEnabled(
+            len(self._video_queue) > 1 and row != self._queue_idx)
+        m.addAction("Прибрати з черги  (Delete)", lambda: self.remove_from_queue(row))
+        m.exec(self.queue_list.viewport().mapToGlobal(pos))
+
+    def remove_from_queue(self, row: int):
+        """Прибрати відео з черги (× на рядку, меню, Delete у списку черги). Плашки його йдуть разом із ним;
+        Ctrl+Z повертає відео на те саме місце з його плашками. Поточне відео → відкривається наступне;
+        останнє → порожній стан, як на старті."""
+        items = list(self._video_queue) if len(self._video_queue) > 1 else ([self.orig_video] if self.orig_video else [])
+        if not 0 <= row < len(items):
+            return
+        path = items[row]
+        self.stop_pause()
+        self.push_undo(batch=True, queue=True)
+        if len(items) == 1:
+            self._close_current_video()
+            self._video_queue = []; self._queue_idx = -1
+            self._queue_placements.pop(path, None); self._queue_cleared.discard(path)
+            self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        else:
+            rest = items[:row] + items[row + 1:]
+            self._queue_placements.pop(path, None); self._queue_cleared.discard(path)
+            self._video_queue = rest
+            if path == self.orig_video:
+                ni = min(row, len(rest) - 1)
+                self._queue_idx = ni
+                self.load_video(rest[ni], placements=self._queue_placements.get(rest[ni], []))
+            else:
+                self._queue_idx = rest.index(self.orig_video)
+                self._refresh_queue_ui()
+            self.mark_dirty()
+        self.statusBar().showMessage(f"«{os.path.basename(path)}» прибрано з черги. Ctrl+Z — повернути", 4000)
+
     def clear_queue(self):
         self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
         self._histories.clear()                       # лишається історія лише відкритого відео
