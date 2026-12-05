@@ -68,6 +68,13 @@ def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = 
     keep_empty — відео, з яких користувач видалив плашки: експортуються без плашок (без автозаповнення)."""
     used_names: set = set()
     jobs: list = []
+    pauses: dict[str, list[float]] = {}
+
+    def silence(path: str) -> list[float]:          # паузи мовлення — один раз на відео
+        if path not in pauses:
+            pauses[path] = find_speech_pauses(path)
+        return pauses[path]
+
     for f in files:
         info = probe(f)
         if saved_map.get(f):
@@ -75,17 +82,26 @@ def plan_jobs(files, saved_map, used_profs, profs, folder, name_template: str = 
         elif f in keep_empty:
             pls = []
         else:
-            pls, spts = [], None
+            pls = []
             for up in used_profs:
-                if spts is None:
-                    spts = find_speech_pauses(f)
-                pls.extend(auto_fill_profile(up, info.duration, getattr(up, "auto_mode", PAUSE),
-                                             silence_points=spts, snap_radius=1.5,
-                                             max_duration=_clip_len(up)))
+                pls.extend(fill_profile_on_video(up, f, info.duration, silence=silence))
         pnames = [profs[pid].name for pid in dict.fromkeys(p.profile_id for p in pls) if pid in profs]
         base = render_name(name_template, f, pnames, len(jobs))
         jobs.append((f, unique_out_path(folder, base, used_names), Project(video_path=f, placements=pls), info))
     return jobs
+
+
+def fill_profile_on_video(prof, video_path: str, duration: float | None = None, silence=None) -> list:
+    """«На всю довжину відео» для ОДНОГО відео з налаштуваннями діалогу «Додати на відео», збереженими в профілі
+    (режим, тривалість, перша поява, пауза між, розумна пауза ± с), за довжиною й паузами мовлення САМЕ цього
+    відео. Спільне для кнопки/перетягування в редакторі (кожне відео пачки) і для автозаповнення під час експорту.
+    silence(path) -> паузи мовлення (кешування — на боці викликача)."""
+    dur = duration if duration is not None else probe(video_path).duration
+    smart = bool(getattr(prof, "auto_smart_pause", True))
+    spts = (silence or find_speech_pauses)(video_path) if smart else None
+    return auto_fill_profile(prof, dur, getattr(prof, "auto_mode", PAUSE), silence_points=spts,
+                             snap_radius=float(getattr(prof, "auto_snap_radius", 1.5)) if smart else 0.0,
+                             max_duration=_clip_len(prof))
 
 
 def _clip_len(prof) -> float | None:

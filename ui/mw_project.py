@@ -6,10 +6,13 @@ from PySide6.QtWidgets import QFileDialog
 
 from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
-from core.pattern import auto_fill_profile
+from core.batch import fill_profile_on_video
 from core.timing import clamp_duration, place_manual, tail_guard
 from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
+from core.applog import get_logger
+
+_log = get_logger(__name__)
 
 
 class ProjectMixin:
@@ -251,28 +254,69 @@ class ProjectMixin:
     def fill_profile_full(self, p) -> int:
         """«На всю довжину відео» з налаштуваннями діалогу «Додати на відео», збереженими в профілі
         (режим, тривалість, перша поява, пауза між, розумна пауза ± с, заміна попередніх появ).
-        Один код і для кнопки діалогу, і для перетягування / подвійного кліку по картці. Один крок Ctrl+Z."""
+        Один код і для кнопки діалогу, і для перетягування / подвійного кліку по картці. Один крок Ctrl+Z.
+        У пачці — на ВСІ відео черги, кожне за власною довжиною й паузами мовлення (core.batch.fill_profile_on_video).
+        Повертає кількість доданих появ."""
         if not self.info:
             return 0
-        spts = self._get_silence_points(self.orig_video) if p.auto_smart_pause else None
-        rad = p.auto_snap_radius if p.auto_smart_pause else 0.0
-        pls = auto_fill_profile(p, self.info.duration, p.auto_mode, silence_points=spts, snap_radius=rad,
-                                max_duration=self._banner_max_dur(p))
-        if not pls:
+        batch = len(self._video_queue) > 1
+        paths = list(self._video_queue) if batch else [self.orig_video]
+        new_map: dict = {}
+        added = 0
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt as _Qt
+        if batch:
+            self.statusBar().showMessage(f"Розставляю «{p.name}» на {len(paths)} відео…")
+            QApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
+        try:
+            for path in paths:
+                cur = path == self.orig_video
+                try:
+                    dur = self.info.duration if cur else self._video_duration(path)
+                    pls = fill_profile_on_video(p, path, dur, silence=self._get_silence_points)
+                except Exception:
+                    _log.warning("Не вдалося розставити плашку на %s", path, exc_info=True)
+                    continue
+                if not pls:
+                    continue
+                base = self.project.placements if cur else self._queue_placements.get(path, [])
+                if p.auto_replace:
+                    base = [x for x in base if x.profile_id != p.id]
+                new_map[path] = copy.deepcopy(base) + pls
+                added += len(pls)
+        finally:
+            if batch:
+                QApplication.restoreOverrideCursor()
+        if not added:
             self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
                                          f"(Pause — не в останні {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
             return 0
-        self.push_undo()
-        if p.auto_replace:
-            self.project.placements = [x for x in self.project.placements if x.profile_id != p.id]
-        self.project.placements.extend(pls)
+        self.push_undo(batch=batch)
+        for path, pls in new_map.items():
+            if path == self.orig_video:
+                self.project.placements = pls
+            else:
+                self._queue_placements[path] = pls
+            self._queue_cleared.discard(path)
         self.selected_id = None
-        # Якщо є пачка відео — також автоматично підлаштовуємо під довжину кожного відео в пачці!
-        if len(self._video_queue) > 1:
-            self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
-        self.mark_dirty(); self.refresh_all()
-        self.statusBar().showMessage(f"Додано {len(pls)} появ «{p.name}» на всю довжину відео", 4000)
-        return len(pls)
+        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        if batch:
+            skipped = len(paths) - len(new_map)
+            self.statusBar().showMessage(
+                f"Додано {added} появ «{p.name}» на {len(new_map)} відео — кожне за своєю довжиною"
+                + (f"; на {skipped} відео немає місця" if skipped else ""), 6000)
+        else:
+            self.statusBar().showMessage(f"Додано {added} появ «{p.name}» на всю довжину відео", 4000)
+        return added
+
+    def _video_duration(self, path: str) -> float:
+        """Довжина відео з черги (кеш, щоб не запускати ffprobe щоразу)."""
+        cache = getattr(self, "_dur_cache", None)
+        if cache is None:
+            cache = self._dur_cache = {}
+        if path not in cache:
+            cache[path] = probe(path).duration
+        return cache[path]
 
     def banner_box_frac(self, prof, scale: float) -> tuple[float, float]:
         """Розмір повного кадру плашки як частка кадру відео (ширина, висота) при масштабі scale."""
