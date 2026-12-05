@@ -17,6 +17,12 @@ SLOW = {"test_pipeline", "test_export_regress"}
 
 
 def main() -> int:
+    # консоль CI може бути cp1252: український підсумок не має валити прогін (було на збірці релізу 1.6.0)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
     quick = "--quick" in sys.argv
     names = [n for n in ORDER if (ROOT / "tests" / f"{n}.py").exists() and not (quick and n in SLOW)]
     extra = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py") if p.stem not in ORDER)

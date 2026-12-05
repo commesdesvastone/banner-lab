@@ -36,6 +36,8 @@ jobs:
 
       - name: Tests
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8       # українські повідомлення тестів; без цього консоль cp1252 падає UnicodeEncodeError
         run: |
           $env:PATH = "$PWD\bin;$env:PATH"
           $env:QT_QPA_PLATFORM = "offscreen"
