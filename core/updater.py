@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-_BASE_VERSION = "1.5.0"  # версія, зашита в коді
+_BASE_VERSION = "1.6.3"  # версія, зашита в коді
 _APP_ROOT = Path(__file__).resolve().parent.parent
 _INSTALLED_FILE = _APP_ROOT / "installed_version.txt"
 DEFAULT_REPO = "commesdesvastone/banner-lab"
