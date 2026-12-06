@@ -219,20 +219,25 @@ def fit_before_tail(start: float, duration: float, mode: str, video_duration: fl
 
 def first_pause_start(start: float, duration: float, video_duration: float,
                       guard: float | None = None) -> float | None:
-    """«Хоча б одна плашка» (автозаповнення, пачка): початок ПЕРШОЇ Pause. Якщо за звичайною першою появою
-    Pause не закінчується до захисного хвоста — зсуваємо її раніше, щоб закінчилась рівно до хвоста
-    (не раніше 0 с). None — відео закоротке: навіть з 0 с Pause заходить у хвіст."""
+    """«Хоча б одна плашка» (автозаповнення, пачка, експорт): початок ПЕРШОЇ Pause на відео.
+    1) вміщається за звичайною першою появою — без змін;
+    2) інакше зсуваємо раніше, щоб закінчилась рівно до захисного хвоста (не раніше 0 с);
+    3) якщо й так не вміщається (коротке відео) — хвіст для цієї ОДНІЄЇ появи м'який: перша поява, якщо Pause
+       закінчується до кінця відео, інакше якомога раніше, щоб закінчилась з відео.
+    None — Pause довша за саме відео."""
     if fit_before_tail(start, duration, PAUSE, video_duration, guard) is not None:
         return start
     s = round(tail_guard_start(video_duration, guard) - duration, 2)
-    if s < 0 or s >= start or fit_before_tail(s, duration, PAUSE, video_duration, guard) is None:
+    if 0 <= s < start:
+        return s
+    if pause_too_short(duration, video_duration):
         return None
-    return s
+    return max(0.0, min(start, round(video_duration - duration, 2)))
 
 
-def pause_too_short(duration: float, video_duration: float, guard: float | None = None) -> bool:
-    """Відео закоротке для Pause такої тривалості: до захисного хвоста не вміщається жодна поява."""
-    return tail_guard_start(video_duration, guard) - duration < -1e-6
+def pause_too_short(duration: float, video_duration: float) -> bool:
+    """Відео закоротке для Pause такої тривалості: Pause довша за саме відео."""
+    return duration > video_duration + 1e-6
 
 
 def place_manual(start: float, duration: float, mode: str, video_duration: float,

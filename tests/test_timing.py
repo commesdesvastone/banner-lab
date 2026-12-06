@@ -115,7 +115,8 @@ def test_tail_guard():
         assert pls, mode
         if mode == PAUSE:
             assert all(p.start + p.duration <= 45.0 + 1e-6 for p in pls), [p.start for p in pls]
-            assert auto_fill_profile(prof, 11.0, mode) == []       # коротке відео цілком у захисній зоні
+            # коротке відео цілком у захисній зоні: одна Pause з м'яким хвостом (з першої появи), не більше
+            assert [(p.start, p.duration) for p in auto_fill_profile(prof, 11.0, mode)] == [(2.0, 4.0)]
         else:
             assert all(p.start + p.duration <= 60.0 + 1e-6 and p.duration == 4.0 for p in pls), [(p.start, p.duration) for p in pls]
             assert max(p.start for p in pls) > 45.0                 # Overlay ставиться і в останні 15 с
@@ -165,8 +166,10 @@ def test_pause_tail_and_no_overlap():
             for a, b in zip(out, out[1:]):
                 assert b.start >= a.start + a.duration + gmin - 0.02, (vd, g, mode, [(p.start, p.duration) for p in out])
             for p in out:
-                if mode == PAUSE:
+                if mode == PAUSE and len(out) > 1:
                     assert p.start + p.duration <= vd - g + 0.02, (vd, g, p.start, p.duration)
+                elif mode == PAUSE:     # єдина Pause: хвіст м'який, але до кінця відео
+                    assert p.start + p.duration <= vd + 0.01, (vd, g, p.start, p.duration)
                 else:
                     assert p.start + p.duration <= vd + 0.01
     finally:
@@ -241,22 +244,31 @@ def test_profile_remembers_last_use():
 
 def test_short_video_at_least_one_pause():
     """Баг 1.6.3: пачка, коротке відео (23,5 с), хвіст 10 с, Pause 8,1 с з першою появою 7 с не встигала до хвоста
-    (7 + 8,1 > 13,5) і відео лишалось без плашки («авто»). «Хоча б одна плашка»: перша Pause зсувається раніше."""
+    (7 + 8,1 > 13,5) і відео лишалось без плашки («авто»). «Хоча б одна плашка»: перша Pause зсувається раніше;
+    якщо хвіст не лишає місця — одна Pause з м'яким хвостом."""
     from core.timing import set_tail_guard, tail_guard, first_pause_start, pause_too_short
     old = tail_guard()
     try:
         set_tail_guard(10)
         assert first_pause_start(5.0, 8.1, 23.5) == 5.0                 # вміщається — без змін
         assert first_pause_start(7.0, 8.1, 23.5) == 5.4                 # раніше: закінчується рівно до хвоста
-        assert first_pause_start(7.0, 8.1, 18.0) is None and pause_too_short(8.1, 18.0)
+        # хвіст не дає жодної Pause → одна Pause з м'яким хвостом: з першої появи або так, щоб закінчилась з відео
+        assert first_pause_start(7.0, 8.1, 18.0) == 7.0
+        assert first_pause_start(5.0, 8.1, 22.4, guard=15) == 5.0
+        assert first_pause_start(5.0, 8.1, 10.0, guard=15) == 1.9
+        assert first_pause_start(0.0, 8.1, 8.0) is None and pause_too_short(8.1, 8.0)
         assert not pause_too_short(8.1, 23.5)
         prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=7.0, auto_gap_min=8.0,
                              auto_gap_max=8.0, auto_mode=PAUSE)
         pls = auto_fill_profile(prof, 23.5, PAUSE, max_duration=8.1)
         assert [(p.start, p.duration) for p in pls] == [(5.4, 8.1)], [(p.start, p.duration) for p in pls]
-        assert auto_fill_profile(prof, 18.0, PAUSE, max_duration=8.1) == []       # закоротке навіть з 0 с
-        # Overlay без змін: на 23,5 с з 7 с вміщається як і раніше
-        assert [p.start for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [7.0]
+        assert [p.start for p in auto_fill_profile(prof, 18.0, PAUSE, max_duration=8.1)] == [7.0]   # лише одна
+        set_tail_guard(15)
+        prof.auto_start = 5.0
+        assert [(p.start, p.duration) for p in auto_fill_profile(prof, 22.4, PAUSE, max_duration=8.1)] == [(5.0, 8.1)]
+        assert auto_fill_profile(prof, 8.0, PAUSE, max_duration=8.1) == []        # Pause довша за відео
+        # Overlay без змін: на 23,5 с з 5 с вміщається як і раніше
+        assert [p.start for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [5.0]
     finally:
         set_tail_guard(old)
     print("[OK] short video: at least one Pause before the tail guard")
