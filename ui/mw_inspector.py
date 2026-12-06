@@ -217,6 +217,12 @@ class InspectorMixin:
                     except Exception: wd.setVisible(bool(pl))
 
             self.g_place.setEnabled(bool(pl)); self.g_fx.setEnabled(bool(pl))
+            if hasattr(self, "g_newdef"):            # нічого не вибрано: налаштування профілю для нових плашок
+                self.g_place.setVisible(bool(pl))
+                self.g_newdef.setVisible(not pl and bool(prof))
+                self.lbl_insp_empty.setVisible(not pl and not prof)
+                if not pl and prof:
+                    self._fill_new_defaults(prof)
             self.seg_mode.setVisible(bool(pl))
             self.c_mode.setEnabled(bool(pl))
             for wd in (self.c_prof, self.s_start, self.s_dur, self.dur_field, self.k_audio): wd.setEnabled(bool(pl))
@@ -272,9 +278,13 @@ class InspectorMixin:
         sel = [q for q in self.selected_placements() if q.id != GHOST]
         self._snapshot_selection(sel)
         if not pl:
-            self.lbl_param_info.setText("Виберіть плашку на таймлайні")
-            self.lbl_sel_sub.setText("Клацніть по плашці (Ctrl/Shift+клік або рамка — кілька). "
-                                     "Нові появи беруть налаштування профілю.")
+            if prof:
+                self.lbl_param_info.setText(f"Налаштування для нових плашок · {prof.name}")
+                self.lbl_sel_sub.setText("Щоб змінити плашку на відео — клацніть її на таймлайні "
+                                         "(Ctrl/Shift+клік або рамка — кілька).")
+            else:
+                self.lbl_param_info.setText("Виберіть плашку на таймлайні")
+                self.lbl_sel_sub.setText("Клацніть по плашці (Ctrl/Shift+клік або рамка — кілька).")
             return
         pp = self.profile_of(pl.profile_id) or prof
         name = pp.name if pp else "Плашка"
@@ -335,6 +345,44 @@ class InspectorMixin:
                 _set_inherit(q, prof, "cx", 0.5); _set_inherit(q, prof, "cy", 0.5)
         self._after_bulk_edit("Плашку поставлено в центр кадру" if len(sel) == 1 else
                               f"{len(sel)} {_plural(len(sel), 'плашку', 'плашки', 'плашок')} поставлено в центр кадру")
+
+    # --- «Поява» без вибору: налаштування профілю для нових плашок ---
+    def _fill_new_defaults(self, prof):
+        """Значення з профілю (library.json): режим, тривалість, перша поява, пауза між, остання позиція."""
+        self._set_nd_mode(getattr(prof, "auto_mode", PAUSE))
+        max_d = self._banner_max_dur(prof)
+        self.s_nd_dur.setMaximum(max_d if max_d else 3600)
+        self.s_nd_dur.setValue(prof.default_duration)
+        self.s_nd_start.setValue(prof.auto_start)
+        self.s_nd_gap_min.setValue(prof.auto_gap_min); self.s_nd_gap_max.setValue(prof.auto_gap_max)
+        lu = prof.last_used or {}
+        cx, cy, sc = (float(lu.get(k, getattr(prof, k))) for k in _POS_KEYS)
+        self.lbl_nd_pos.setText(f"X {cx * 100:.0f}% · Y {cy * 100:.0f}% · розмір {sc * 100:.0f}%")
+        self.b_nd_reset_pos.setEnabled(any(k in lu for k in _POS_KEYS))
+
+    def set_new_default(self, name, value):
+        """Зміна налаштування для нових плашок: пишемо в профіль; наявні появи не чіпаємо."""
+        if self._updating: return
+        prof = self.cur_profile()
+        if not prof or (self.selected_id and self.placement_by_id(self.selected_id)):
+            return
+        if name == "auto_gap_min" and value > prof.auto_gap_max:
+            prof.auto_gap_max = value
+        elif name == "auto_gap_max" and value < prof.auto_gap_min:
+            prof.auto_gap_min = value
+        setattr(prof, name, value); self.save_library_soon()
+        if name in ("auto_mode", "auto_gap_min", "auto_gap_max"):
+            QTimer.singleShot(0, self.refresh_inspector)        # перемикач режиму / узгоджені межі паузи
+        if name == "auto_mode":
+            self.refresh_profiles()                             # підпис картки: «Pause · 6 с»
+
+    def reset_new_default_position(self):
+        """Нові плашки — у типову позицію профілю: забути позицію й розмір останньої появи."""
+        prof = self.cur_profile()
+        if not prof: return
+        prof.last_used = {k: v for k, v in (prof.last_used or {}).items() if k not in _POS_KEYS}
+        self.library.save(); self.refresh_inspector()
+        self.statusBar().showMessage("Нові плашки стануть у типову позицію профілю", 3000)
 
     def reset_selection_position(self):
         """«Скинути позицію»: позиція й розмір — як збережено в профілі (останнє використання),

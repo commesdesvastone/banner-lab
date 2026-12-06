@@ -2,7 +2,8 @@
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, QMimeData, QPoint, QPointF, QRectF
 from PySide6.QtGui import QColor, QPen, QPainter, QValidator, QDrag
-from PySide6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox)
+from PySide6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox,
+                               QLabel, QSizePolicy)
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv"}
@@ -27,6 +28,31 @@ def parse_time(text: str):
 
 def spin(lo, hi, step=1.0, dec=2, suffix=""):
     s = QDoubleSpinBox(); s.setRange(lo, hi); s.setSingleStep(step); s.setDecimals(dec); s.setSuffix(suffix); return s
+
+
+class ElideLabel(QLabel):
+    """Підпис в один рядок: не переноситься й не розширює панель, довгий текст закінчується «…»
+    (повний — у підказці)."""
+
+    def __init__(self, text=""):
+        QLabel.__init__(self)
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text or ""
+        self.setToolTip(self._full)
+        self._elide()
+
+    def text(self):
+        return self._full
+
+    def resizeEvent(self, e):
+        QLabel.resizeEvent(self, e); self._elide()
+
+    def _elide(self):
+        QLabel.setText(self, self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(self.width(), 10)))
 
 
 class ClampSpin(QDoubleSpinBox):

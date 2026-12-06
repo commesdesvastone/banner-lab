@@ -53,10 +53,20 @@ assert k >= 4 and m > k
 for name in ("c_scope", "s_x", "s_y", "s_scale", "_pos_cells"):
     assert not hasattr(w, name), name
 
-# нічого не вибрано — підказка, поля появи сховано
+# нічого не вибрано — «Поява» показує налаштування профілю для нових плашок, поля появи сховано
 w.select_placement(None); wait()
-assert w.lbl_param_info.text() == "Виберіть плашку на таймлайні"
+assert w.lbl_param_info.text() == f"Налаштування для нових плашок · {w.cur_profile().name}", w.lbl_param_info.text()
 assert not w.apply_card.isVisible() and not w.b_center.isVisible(), (w.apply_card.isVisible(), w.b_center.isVisible())
+assert w.g_newdef.isVisible() and not w.lbl_insp_empty.isVisible()
+_cp = w.cur_profile()
+assert abs(w.s_nd_start.value() - _cp.auto_start) < 1e-6 and abs(w.s_nd_gap_min.value() - _cp.auto_gap_min) < 1e-6
+_before = [q.to_dict() for q in w.project.placements]
+_old = (_cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max)
+w.s_nd_start.setValue(_cp.auto_start + 1); w.s_nd_gap_max.setValue(0.5); wait()
+assert abs(_cp.auto_start - (_old[0] + 1)) < 1e-6
+assert _cp.auto_gap_max == 0.5 and _cp.auto_gap_min <= _cp.auto_gap_max      # межі паузи узгоджені
+assert [q.to_dict() for q in w.project.placements] == _before                # наявні появи не змінились
+_cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max = _old; w.refresh_inspector()
 
 # одна поява: заголовок, підзаголовок, кнопки з кількостями
 w.select_placement(pls[1].id); wait()

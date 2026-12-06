@@ -495,7 +495,10 @@ class BuildMixin:
             sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             return sc
         self.insp_tabs = QTabWidget(); self.insp_tabs.setObjectName("inspector"); self.insp_tabs.setDocumentMode(True)
-        self.insp_tabs.addTab(page(self.g_place), "Поява")
+        self.g_newdef = self.build_new_defaults()
+        self.lbl_insp_empty = QLabel("Додайте плашку: «＋ Нова плашка» в бібліотеці зліва або перетягніть файл.")
+        self.lbl_insp_empty.setObjectName("dim"); self.lbl_insp_empty.setWordWrap(True)
+        self.insp_tabs.addTab(page(self.g_place, self.g_newdef, self.lbl_insp_empty), "Поява")
         self.insp_tabs.addTab(page(self.lbl_key_h, self.g_key), "Ключ")
         self.insp_tabs.addTab(page(self.g_fx), "Ефекти")
         v.addWidget(self.insp_tabs, 1)
@@ -518,6 +521,48 @@ class BuildMixin:
         self.sl_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x)); self.sb_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x))
         self.sl_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x)); self.sb_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x))
 
+        return w
+
+    def build_new_defaults(self):
+        """«Поява», коли на таймлайні нічого не вибрано: налаштування профілю для нових плашок
+        (режим, тривалість, перша поява, пауза між появами, позиція). Наявні появи не змінюються."""
+        from .common import segmented
+        from .common import ElideLabel
+        # Сітка як у вкладці «Ефекти»: колонка підписів однакової ширини, поля на всю другу колонку
+        w = QWidget(); g = QGridLayout(w); g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(8); g.setVerticalSpacing(6); g.setColumnStretch(1, 1)
+        self.seg_nd_mode, self._set_nd_mode = segmented([("Pause", PAUSE), ("Overlay", OVERLAY)],
+                                                        lambda v: self.set_new_default("auto_mode", v), obj="segbig")
+        g.addWidget(self.seg_nd_mode, 0, 0, 1, 2)
+        self.s_nd_dur = spin(0.2, 3600, 0.5, 2, " с")
+        self.s_nd_start = spin(0, 36000, 0.5, 2, " с")
+        self.s_nd_gap_min, self.s_nd_gap_max = spin(0, 3600, 0.5, 1, " с"), spin(0, 3600, 0.5, 1, " с")
+        grow = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for sp in (self.s_nd_dur, self.s_nd_start, self.s_nd_gap_min, self.s_nd_gap_max):
+            sp.setSizePolicy(grow); sp.setMinimumWidth(0)
+        gap = QWidget(); gh = QHBoxLayout(gap); gh.setContentsMargins(0, 0, 0, 0); gh.setSpacing(4)
+        dash = QLabel("–"); dash.setObjectName("dim")
+        gh.addWidget(self.s_nd_gap_min, 1); gh.addWidget(dash); gh.addWidget(self.s_nd_gap_max, 1)
+        self.lbl_nd_pos = ElideLabel(""); self.lbl_nd_pos.setMinimumHeight(self.s_nd_dur.sizeHint().height())
+        self.b_nd_reset_pos = QPushButton("Скинути позицію"); self.b_nd_reset_pos.setObjectName("small")
+        self.b_nd_reset_pos.setToolTip("Нові плашки стануть у типову позицію профілю (а не там, де була остання)")
+        pos_btn = QWidget(); pb = QHBoxLayout(pos_btn); pb.setContentsMargins(0, 0, 0, 0)
+        pb.addWidget(self.b_nd_reset_pos); pb.addStretch(1)
+        rows = [("Тривалість:", self.s_nd_dur), ("Перша поява:", self.s_nd_start),
+                ("Пауза між:", gap), ("Позиція:", self.lbl_nd_pos), ("", pos_btn)]
+        for r, (title, field) in enumerate(rows, start=1):
+            lb = QLabel(title); lb.setMinimumHeight(self.s_nd_dur.sizeHint().height())
+            lb.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            g.addWidget(lb, r, 0); g.addWidget(field, r, 1)
+        hint = QLabel("Зміни зберігаються в профіль і діють на нові плашки; наявні не змінюються. "
+                      "Позицію бере остання змінена поява цієї плашки.")
+        hint.setObjectName("dim"); hint.setWordWrap(True)
+        g.addWidget(hint, len(rows) + 1, 0, 1, 2)
+        self.s_nd_dur.valueChanged.connect(lambda x: self.set_new_default("default_duration", x))
+        self.s_nd_start.valueChanged.connect(lambda x: self.set_new_default("auto_start", x))
+        self.s_nd_gap_min.valueChanged.connect(lambda x: self.set_new_default("auto_gap_min", x))
+        self.s_nd_gap_max.valueChanged.connect(lambda x: self.set_new_default("auto_gap_max", x))
+        self.b_nd_reset_pos.clicked.connect(self.reset_new_default_position)
         return w
 
     @staticmethod
