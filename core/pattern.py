@@ -1,7 +1,7 @@
 import random
 from typing import cast
 from .models import Placement, PatternTemplate, BannerProfile, PAUSE, placement_from_profile
-from .timing import fit_before_tail, clamp_duration
+from .timing import fit_before_tail, clamp_duration, first_pause_start
 
 
 def auto_fill_profile(
@@ -16,7 +16,8 @@ def auto_fill_profile(
     Якщо передано silence_points (паузи мовлення) і snap_radius > 0, підтягує час появи до найближчої паузи.
     max_duration — довжина кліпу плашки (core.timing.clip_play_length): поява не довша, без зациклення.
     Pause має закінчитись до останніх timing.tail_guard() секунд (Налаштування → Плашки) відео; Overlay — лише якщо
-    доіграє до кінця відео. Появи не накладаються: наступна — не раніше кінця попередньої + «пауза між».
+    доіграє до кінця відео. Коротке відео: якщо перша Pause не встигає до хвоста, вона зсувається раніше
+    (timing.first_pause_start) — хоча б одна поява, коли вона взагалі вміщається. Появи не накладаються: наступна — не раніше кінця попередньої + «пауза між».
     """
     if video_duration <= 0.2:
         return []
@@ -26,7 +27,7 @@ def auto_fill_profile(
     g_max = max(g_min, float(getattr(prof, "auto_gap_max", 15.0)))
     cur = max(0.0, float(getattr(prof, "auto_start", 5.0)))
 
-    out = []
+    out: list[Placement] = []
     while cur < video_duration - 0.25:
         t_use = cur
         # розумна пауза лише ВІДСУВАЄ появу пізніше (до найближчої паузи мовлення), ніколи не раніше:
@@ -37,6 +38,11 @@ def auto_fill_profile(
                 t_use = min(cands)
 
         fitted = fit_before_tail(t_use, dur_base, m, video_duration)
+        if fitted is None and not out and m == PAUSE:
+            # «хоча б одна плашка»: коротке відео — перша Pause раніше, щоб закінчилась до захисного хвоста
+            early = first_pause_start(t_use, dur_base, video_duration)
+            if early is not None:
+                t_use, fitted = early, dur_base
         if fitted is None:
             break                       # далі лише захисний хвіст відео
         dur = fitted

@@ -217,6 +217,24 @@ def fit_before_tail(start: float, duration: float, mode: str, video_duration: fl
     return duration
 
 
+def first_pause_start(start: float, duration: float, video_duration: float,
+                      guard: float | None = None) -> float | None:
+    """«Хоча б одна плашка» (автозаповнення, пачка): початок ПЕРШОЇ Pause. Якщо за звичайною першою появою
+    Pause не закінчується до захисного хвоста — зсуваємо її раніше, щоб закінчилась рівно до хвоста
+    (не раніше 0 с). None — відео закоротке: навіть з 0 с Pause заходить у хвіст."""
+    if fit_before_tail(start, duration, PAUSE, video_duration, guard) is not None:
+        return start
+    s = round(tail_guard_start(video_duration, guard) - duration, 2)
+    if s < 0 or s >= start or fit_before_tail(s, duration, PAUSE, video_duration, guard) is None:
+        return None
+    return s
+
+
+def pause_too_short(duration: float, video_duration: float, guard: float | None = None) -> bool:
+    """Відео закоротке для Pause такої тривалості: до захисного хвоста не вміщається жодна поява."""
+    return tail_guard_start(video_duration, guard) - duration < -1e-6
+
+
 def place_manual(start: float, duration: float, mode: str, video_duration: float,
                  guard: float | None = None) -> tuple[float, float] | None:
     """Ручне додавання / вставка / дублювання / перетягування з бібліотеки: (start, duration) або None — відмова.

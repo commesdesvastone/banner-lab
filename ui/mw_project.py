@@ -357,9 +357,13 @@ class ProjectMixin:
         Заміна попередніх появ профілю (auto_replace); нові Pause не накладаються на Pause, що лишаються."""
         new_map: dict = {}
         added = 0
+        skip = self.__dict__.setdefault("_queue_skip_reason", {})   # шлях -> чому плашку не поставлено (рядок черги)
         for path, got in computed.items():
             if not got:
+                if got is not None:
+                    skip[path] = "закоротке для Pause" if p.auto_mode == PAUSE else "немає місця для Overlay"
                 continue
+            skip.pop(path, None)
             base = self.placements_of(path)
             if p.auto_replace:
                 base = [x for x in base if x.profile_id != p.id]
