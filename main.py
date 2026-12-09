@@ -1,8 +1,6 @@
 import sys
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFont
-from ui.main_window import MainWindow
-
 from ui.theme import QSS
 
 
@@ -39,9 +37,23 @@ def main():
         applog.setup(on_crash=_show_crash)
     except Exception:
         pass  # журнал — не причина не запускатись
+    from ui.single_instance import SingleInstance
+    paths = [os.path.abspath(a) for a in sys.argv[1:] if os.path.exists(a)]
+    inst = SingleInstance()
+    if not inst.acquire(paths):          # уже запущено: шляхи передано тому вікну
+        if inst.busy:
+            QMessageBox.information(None, "BANNER LAB", "Програма вже запущена, але зараз не відповідає.\n"
+                                    "Зачекайте кілька секунд або закрийте її в Диспетчері завдань.")
+        sys.exit(0)
+    app.aboutToQuit.connect(inst.release)   # замок знімається одразу, щоб перезапуск не чекав
     try:
+        from ui.main_window import MainWindow   # після перевірки екземпляра: другий запуск виходить швидко
         w = MainWindow()
+        if inst.server is not None:
+            inst.server.activated.connect(w.open_external)
         w.show()
+        if paths:
+            w.open_external(paths, bring_front=False)
         sys.exit(app.exec())
     except Exception:
         err = traceback.format_exc()

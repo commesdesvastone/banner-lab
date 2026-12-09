@@ -78,6 +78,21 @@ class QueueMixin:
         else:
             self.open_single_video(files[0])
 
+    def open_external(self, paths: list[str], bring_front: bool = True):
+        """Шляхи з командного рядка (або від другого запуску програми): вікно — на передній план,
+        .bsproj — відкрити проєкт, відео — як перетягування (одне — окремо, кілька — черга)."""
+        if bring_front:
+            if self.isMinimized(): self.showNormal()
+            self.raise_(); self.activateWindow()
+        projects = [p for p in paths if p.lower().endswith(".bsproj") and os.path.isfile(p)]
+        files = [p for p in paths if Path(p).suffix.lower() in VIDEO_EXTS and os.path.isfile(p)]
+        if projects:
+            self.open_project(projects[0])
+        elif len(files) > 1:
+            self.set_video_queue(files)
+        elif files:
+            self.open_single_video(files[0])
+
     def open_video_batch(self):
         files, _ = QFileDialog.getOpenFileNames(self, "Виберіть відео пачкою", "", VIDEO_FILTER)
         if not files: return
