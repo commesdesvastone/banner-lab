@@ -2,8 +2,12 @@ import json
 import subprocess
 import shutil
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Any
+from .applog import get_logger
+
+_log = get_logger(__name__)
 
 _NOWIN: dict[str, Any] = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 
@@ -43,22 +47,72 @@ def _frac(s: str) -> float:
 
 
 _PROBE_CACHE: dict = {}
+_DISK: dict[str, list] | None = None          # %APPDATA%/BannerStudio/probecache.json: «шлях|розмір|mtime» → поля
+_DISK_MAX = 2000
+_DISK_LOCK = threading.Lock()
+_DISK_PATH: str | None = None                 # тести підставляють свій файл
+
+
+def _disk_file() -> str:
+    if _DISK_PATH:
+        return _DISK_PATH
+    from .store import app_dir
+    return str(app_dir() / "probecache.json")
+
+
+def _disk() -> dict[str, list]:
+    global _DISK
+    if _DISK is None:
+        try:
+            with open(_disk_file(), encoding="utf-8") as f:
+                d = json.load(f)
+            _DISK = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            _DISK = {}
+    return _DISK
+
+
+def _disk_put(k: str, info: MediaInfo) -> None:
+    from . import fsutil
+    with _DISK_LOCK:
+        d = _disk()
+        d[k] = [info.duration, info.width, info.height, info.fps, info.has_audio, info.has_video]
+        while len(d) > _DISK_MAX:                     # найстаріші записи — першими (порядок вставки)
+            d.pop(next(iter(d)))
+        text = json.dumps(d, ensure_ascii=False)
+    fsutil.write_text(_disk_file(), text)
 
 
 def probe(path: str) -> MediaInfo:
-    """ffprobe з кешем (шлях + розмір + час зміни): на Windows кожен запуск ffprobe коштує ~0,1–1,5 с."""
+    """ffprobe з кешем (шлях + розмір + час зміни) у пам'яті й на диску: на Windows кожен запуск ffprobe
+    коштує ~0,1–1,5 с, а те саме відео після перезапуску програми більше не пробується."""
     import os
     import copy
+    import time
     try:
         st = os.stat(path); key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
     except OSError:
         key = None
     if key and key in _PROBE_CACHE:
         return copy.copy(_PROBE_CACHE[key])
+    dk = f"{key[0]}|{key[1]}|{key[2]}" if key else ""
+    if key:
+        with _DISK_LOCK:
+            row = _disk().get(dk)
+        if isinstance(row, list) and len(row) == 6:
+            try:
+                info = MediaInfo(float(row[0]), int(row[1]), int(row[2]), float(row[3]), bool(row[4]), bool(row[5]))
+                _PROBE_CACHE[key] = copy.copy(info)
+                return info
+            except (TypeError, ValueError):
+                pass
+    t0 = time.perf_counter()
     info = _probe_uncached(path)
+    _log.info("probe %s: %.2f с", os.path.basename(path), time.perf_counter() - t0)
     if key:
         if len(_PROBE_CACHE) > 256: _PROBE_CACHE.clear()
         _PROBE_CACHE[key] = copy.copy(info)
+        _disk_put(dk, info)
     return info
 
 
@@ -85,6 +139,9 @@ def _probe_uncached(path: str) -> MediaInfo:
 def find_speech_pauses(path: str, noise_db: int = -32, min_dur: float = 0.20) -> list[float]:
     """Знаходить природні паузи в мовленні (середини тиші) через FFmpeg silencedetect."""
     import re
+    import os
+    import time
+    t0 = time.perf_counter()
     try:
         r = run_cmd([
             find_tool("ffmpeg"), "-v", "info", "-nostdin", "-i", path,
@@ -97,6 +154,7 @@ def find_speech_pauses(path: str, noise_db: int = -32, min_dur: float = 0.20) ->
         pts = []
         for s, e in zip(starts, ends, strict=False):   # остання тиша може не мати кінця
             pts.append(round((s + e) / 2.0, 2))
+        _log.info("Паузи мовлення %s: %d за %.2f с", os.path.basename(path), len(pts), time.perf_counter() - t0)
         return pts
     except Exception:
         return []

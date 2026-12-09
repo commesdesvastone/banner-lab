@@ -87,7 +87,6 @@ class BuildMixin:
         proj_menu.addAction("Зберегти як…", lambda: self.save_project(True))
         proj_menu.addSeparator()
         self.act_compact = proj_menu.addAction("Компактний режим  (Ctrl+M)"); self.act_compact.setCheckable(True)
-        self.act_fast = proj_menu.addAction("Швидке прев'ю (легкі проксі)"); self.act_fast.setCheckable(True)
         proj_menu.addSeparator()
         # оновлення, звіт про помилку й папка журналів — у вікні «Налаштування»
         self.act_settings = proj_menu.addAction("Налаштування…  (Ctrl+,)", self.open_settings)
@@ -339,9 +338,6 @@ class BuildMixin:
         self.k_fast.toggled.connect(self.on_fast_toggled)
         rc_lay.addWidget(self.k_fast)
         self.k_fast.hide()
-        self.act_fast.setChecked(self.k_fast.isChecked())
-        self.act_fast.toggled.connect(self.k_fast.setChecked)
-        self.k_fast.toggled.connect(self.act_fast.setChecked)
 
         body.addWidget(self.right_card)
         root_lay.addLayout(body, 1)

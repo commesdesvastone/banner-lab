@@ -1,5 +1,6 @@
 """Пакетний експорт: кожне відео отримує свої появи; на GPU — кілька відео паралельно."""
 from __future__ import annotations
+import functools
 import os
 import re
 import threading
@@ -32,13 +33,50 @@ def unique_out_path(folder: str, base: str, used: set) -> str:
         cand = f"{base}_{n}"
 
 
-def default_workers() -> int:
-    """GPU-кодер тягне 2 потоки без втрати якості; libx264 і так займає всі ядра."""
+_WORKERS_OVERRIDE = 0          # Налаштування → Експорт → «Паралельно»: 0 — авто
+
+
+def set_workers_override(n: int) -> None:
+    global _WORKERS_OVERRIDE
+    _WORKERS_OVERRIDE = max(0, min(4, int(n or 0)))
+
+
+@functools.lru_cache(maxsize=1)
+def nvenc_session_limit() -> int:
+    """Скільки кодувань NVENC одночасно дозволяє драйвер GeForce: з 530.xx — 8, з 522.xx — 5, раніше — 3
+    (Quadro/RTX A — без ліміту, беремо 8). Немає nvidia-smi — 3 (безпечно для будь-якого драйвера)."""
+    import shutil
+    from .probe import run_cmd
+    exe = shutil.which("nvidia-smi") or os.path.join(os.environ.get("SYSTEMROOT", "C:/Windows"), "System32", "nvidia-smi.exe")
     try:
-        label = active_encoder()[1]
+        r = run_cmd([exe, "--query-gpu=name,driver_version", "--format=csv,noheader"])
+        name, ver = [x.strip() for x in (r.stdout or "").splitlines()[0].split(",")[:2]]
+        major = int(ver.split(".")[0])
     except Exception:
-        label = ""
+        return 3
+    if "quadro" in name.lower() or " rtx a" in name.lower():
+        return 8
+    lim = 8 if major >= 530 else 5 if major >= 522 else 3
+    _log.info("NVENC: %s, драйвер %s — до %d кодувань одночасно", name, ver, lim)
+    return lim
+
+
+def auto_workers() -> int:
+    """Скільки відео експортувати одночасно. NVENC: 2–4 (ліміт сесій драйвера мінус запас, і не більше
+    половини ядер — фільтри плашки рахує процесор). QuickSync / AMF — 2. libx264 і так займає всі ядра — 1."""
+    try:
+        name, label = active_encoder()[:2]
+    except Exception:
+        name, label = "", ""
+    if name == "h264_nvenc":
+        cpu = os.cpu_count() or 4
+        return max(2, min(4, nvenc_session_limit() - 1, cpu // 2))
     return 2 if label.startswith("GPU") else 1
+
+
+def default_workers() -> int:
+    """Паралельність експорту: ручне значення з налаштувань або авто (auto_workers)."""
+    return _WORKERS_OVERRIDE or auto_workers()
 
 
 def render_name(template: str, video_path: str, profile_names: list, index: int) -> str:

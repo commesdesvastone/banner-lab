@@ -8,10 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:                       # urllib/ssl — ~0,15 с; вантажимо лише під час перевірки оновлень
+    import urllib.request
 
 _BASE_VERSION = "1.6.3"  # версія, зашита в коді
 _APP_ROOT = Path(__file__).resolve().parent.parent
@@ -109,6 +110,8 @@ def _parse_sha256_digest(digest) -> str:
 
 
 def _https_request(url: str, headers: dict) -> urllib.request.Request:
+    import urllib.request
+    import urllib.error
     """Оновлення завантажуються лише по HTTPS (не file:// і не http://)."""
     if not str(url).lower().startswith("https://"):
         raise RuntimeError(f"Небезпечне посилання для оновлення (потрібен https): {url[:80]}")
@@ -116,6 +119,8 @@ def _https_request(url: str, headers: dict) -> urllib.request.Request:
 
 
 def check_github_release(repo: str = DEFAULT_REPO, current_version: str = APP_VERSION, timeout: float = 8.0) -> dict:
+    import urllib.request
+    import urllib.error
     slug = clean_repo_slug(repo)
     url = f"https://api.github.com/repos/{slug}/releases/latest"
     req = _https_request(url, headers={
@@ -222,6 +227,7 @@ def _download(url: str, name: str, sha256: str, progress_cb, bad_sum_msg: str) -
     work.mkdir(parents=True, exist_ok=True)
     dst = work / name
     digest = hashlib.sha256()
+    import urllib.request
     req = _https_request(url, headers={"User-Agent": "BannerLab-Updater/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 — лише https, див. _https_request
         total = int(resp.headers.get("Content-Length") or 0)

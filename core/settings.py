@@ -26,6 +26,8 @@ DEFAULTS: dict = {
     "warn_no_banner": True,        # попередження «Ці відео будуть експортовані без плашки»
     "tail_guard_s": 15,            # Pause не ставиться в останні N с відео
     "auto_banner": True,           # остання використана плашка сама стає на нові відео
+    "export_parallel": 0,          # скільки відео експортувати одночасно; 0 — авто (за відеокартою)
+    "fast_preview": True,          # легка копія для прев'ю важких відео (вище 1080p або високий бітрейт)
 }
 
 
@@ -38,13 +40,16 @@ def _valid(s: dict) -> dict:
     out.update(s)
     if out.get("launch_mode") not in LAUNCH_MODES:
         out["launch_mode"] = DEFAULTS["launch_mode"]
-    for k in ("auto_update_check", "hw_accel", "warn_no_banner", "auto_banner"):
+    for k in ("auto_update_check", "hw_accel", "warn_no_banner", "auto_banner", "fast_preview"):
         if not isinstance(out.get(k), bool):
             out[k] = DEFAULTS[k]
     if out.get("autosave_s") not in AUTOSAVE_CHOICES or isinstance(out.get("autosave_s"), bool):
         out["autosave_s"] = DEFAULTS["autosave_s"]
     if not isinstance(out.get("export_folder"), str):
         out["export_folder"] = DEFAULTS["export_folder"]
+    ep = out.get("export_parallel")
+    if isinstance(ep, bool) or not isinstance(ep, int) or not 0 <= ep <= 4:
+        out["export_parallel"] = DEFAULTS["export_parallel"]
     g = out.get("tail_guard_s")
     if isinstance(g, bool) or not isinstance(g, (int, float)):
         out["tail_guard_s"] = DEFAULTS["tail_guard_s"]
@@ -74,9 +79,10 @@ def save_settings(s: dict, path: Path | str | None = None) -> bool:
 
 def apply_core_settings(s: dict) -> None:
     """Передати в core те, що діє без Qt: захисний хвіст Pause (timing) і апаратне прискорення (exporter)."""
-    from . import exporter, timing
+    from . import batch, exporter, timing
     timing.set_tail_guard(s.get("tail_guard_s", DEFAULTS["tail_guard_s"]))
     exporter.set_hw_accel(bool(s.get("hw_accel", True)))
+    batch.set_workers_override(int(s.get("export_parallel", 0) or 0))
 
 
 def launch_compact(settings: dict, last_compact: bool) -> bool:

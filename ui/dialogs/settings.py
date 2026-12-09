@@ -133,6 +133,11 @@ class SettingsDialog(QDialog):
         self.k_update.toggled.connect(self._changed)
         self._option(v, None, self.k_update,
                      "Під час запуску і раз на 6 годин. Якщо вийшла нова версія, у шапці з'явиться кнопка «Оновити».")
+        self.k_fast = QCheckBox("Швидке прев'ю важких відео")
+        self.k_fast.toggled.connect(self._changed)
+        self._option(v, None, self.k_fast,
+                     "Для відео вище 1080p або з високим бітрейтом у фоні робиться легка копія — прев'ю не гальмує. "
+                     "Експорт завжди з оригіналу.")
         self.c_autosave = QComboBox()
         for sec in AUTOSAVE_CHOICES:
             self.c_autosave.addItem(_AUTOSAVE_TEXT[sec], sec)
@@ -158,6 +163,19 @@ class SettingsDialog(QDialog):
         self._option(v, None, self.k_hw,
                      "Декодування відеокартою і GPU-кодер (NVENC / QuickSync / AMF). Вимкніть, якщо експорт падає "
                      "або дає артефакти: тоді працюють лише процесор і libx264 — повільніше, але надійно.")
+        self.c_par = QComboBox(); self.c_par.setFixedWidth(180)
+        from core import exporter
+        auto_t = "Авто"
+        if exporter.detect_best_encoder.cache_info().currsize:   # кодер уже визначено — без пробних запусків
+            from core.batch import auto_workers
+            auto_t = f"Авто ({auto_workers()})"
+        self.c_par.addItem(auto_t, 0)
+        for n in range(1, 5):
+            self.c_par.addItem(str(n), n)
+        self.c_par.currentIndexChanged.connect(self._changed)
+        self._option(v, "Паралельно", self.c_par,
+                     "Скільки відео експортувати одночасно. «Авто» — за відеокартою: NVENC — 2–4, "
+                     "QuickSync / AMF — 2, процесор — 1. Більше — швидше пачка, але вище навантаження.")
         self.k_warn = QCheckBox("Попереджати про відео без плашки")
         self.k_warn.toggled.connect(self._changed)
         self._option(v, None, self.k_warn,
@@ -225,6 +243,8 @@ class SettingsDialog(QDialog):
         self.k_warn.setChecked(bool(s.get("warn_no_banner", True)))
         self.s_tail.setValue(int(s.get("tail_guard_s", 15)))
         self.k_auto_banner.setChecked(bool(s.get("auto_banner", True)))
+        self.k_fast.setChecked(bool(s.get("fast_preview", True)))
+        self.c_par.setCurrentIndex(max(0, self.c_par.findData(int(s.get("export_parallel", 0) or 0))))
 
     def launch_mode(self) -> str:
         return next((k for k, rb in self.launch_radios.items() if rb.isChecked()), "last")
@@ -234,7 +254,8 @@ class SettingsDialog(QDialog):
         out.update(launch_mode=self.launch_mode(), auto_update_check=self.k_update.isChecked(),
                    autosave_s=int(self.c_autosave.currentData()), export_folder=self._folder,
                    hw_accel=self.k_hw.isChecked(), warn_no_banner=self.k_warn.isChecked(),
-                   tail_guard_s=self.s_tail.value(), auto_banner=self.k_auto_banner.isChecked())
+                   tail_guard_s=self.s_tail.value(), auto_banner=self.k_auto_banner.isChecked(),
+                   fast_preview=self.k_fast.isChecked(), export_parallel=int(self.c_par.currentData()))
         return out
 
     def _set_folder(self, path: str):

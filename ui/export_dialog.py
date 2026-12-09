@@ -128,8 +128,9 @@ class ExportDialog(QDialog):
             enc = "авто"
         lbl_enc = QLabel(enc); lbl_enc.setWordWrap(True)
         g.addWidget(QLabel("Кодер:"), 1, 0); g.addWidget(lbl_enc, 1, 1)
-        self.s_par = QSpinBox(); self.s_par.setRange(1, 4); self.s_par.setValue(int(self.ui_state.get("export_parallel", default_workers())))
-        self.s_par.setToolTip("Скільки відео експортувати одночасно. На відеокарті — 2, на процесорі — 1.")
+        self.s_par = QSpinBox(); self.s_par.setRange(1, 4); self.s_par.setValue(default_workers())
+        self.s_par.setToolTip("Скільки відео експортувати одночасно — лише для цього експорту.\n"
+                              "Типово — Налаштування → Експорт → «Паралельно» (авто за відеокартою).")
         g.addWidget(QLabel("Паралельно:"), 2, 0); g.addWidget(self.s_par, 2, 1)
         self.e_tpl = QLineEdit(self.ui_state.get("export_template", "{profile}"))
         self.e_tpl.setToolTip("{video} — назва відео, {profile} — профілі плашок, {n} — номер у пачці")

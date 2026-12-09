@@ -1,5 +1,4 @@
 """Прев'ю: основне відео + шари банерів з Chroma Key у реальному часі (кешований numpy + FastTransformation)."""
-import numpy as np
 from PySide6.QtCore import Qt, QUrl, QRectF, QPointF
 from PySide6.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QPainterPath, QBrush
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsView
@@ -382,6 +381,7 @@ class BannerLayer:
             self.item.setPixmap(cached)
             self.apply_geometry()
             return
+        import numpy as np                 # лениво: старт програми не чекає numpy
         img = self.last.convertToFormat(QImage.Format.Format_RGB888)
         w, h, bpl = img.width(), img.height(), img.bytesPerLine()
         arr = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)

@@ -86,7 +86,7 @@ class ActionsMixin:
             qmap[self.orig_video] = copy.deepcopy(self.project.placements)
         profs = dict(self.library.profiles)
         prof = self.cur_profile()
-        used = [profs[pid] for pid in dict.fromkeys(p.profile_id for p in self.project.placements) if pid in profs]             or ([prof] if prof and len(files) > 1 else [])          # одне відео експорт сам не заповнює
+        used = [profs[pid] for pid in dict.fromkeys(p.profile_id for p in self.project.placements) if pid in profs] or ([prof] if prof and len(files) > 1 else [])          # одне відео експорт сам не заповнює
         keep_empty = self.cleared_videos(files) if len(files) > 1 else set(files)
         return files, qmap, used, keep_empty
 
@@ -117,7 +117,7 @@ class ActionsMixin:
 
     def export_workers(self) -> int:
         from core.batch import default_workers
-        return int(self._ui_state.get("export_parallel", default_workers()))
+        return default_workers()                  # Налаштування → Експорт → «Паралельно» (0 — авто)
 
     def _on_quick_progress(self, text: str, frac: float):
         self.btn_export.set_progress(text, frac)

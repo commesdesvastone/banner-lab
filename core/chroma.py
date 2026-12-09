@@ -1,7 +1,11 @@
 """Параметри Chroma Key: єдине відображення Intensity/Shadows -> FFmpeg (експорт) і numpy (прев'ю).
 Зберігає 100% оригінальних кольорів усередині банера (без глобального despill).
+numpy імпортується лише в функціях прев'ю: експорт і старт програми його не чекають (~0,3 с).
 """
-import numpy as np
+from __future__ import annotations
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def hex_to_rgb(h: str) -> tuple[int, ...]:
@@ -22,6 +26,7 @@ def ffmpeg_key_chain(color: str, intensity: int, shadows: int) -> str:
 
 def _uv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """RGB(0..255, ..., 3) -> (U, V) за BT.601 limited, як у YUV-кодеках."""
+    import numpy as np
     f = rgb.astype(np.float32, copy=False)
     r, g, b = f[..., 0], f[..., 1], f[..., 2]
     u = -0.1687 * r - 0.3313 * g + 0.5 * b + 128.0
@@ -31,6 +36,7 @@ def _uv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def key_alpha(rgb: np.ndarray, color: str, intensity: int, shadows: int) -> np.ndarray:
     """Альфа 0..255 (uint8) для кадру HxWx3 — повторює формулу libavfilter chromakey."""
+    import numpy as np
     sim, blend = key_params(intensity, shadows)
     ku, kv = _uv(np.array([hex_to_rgb(color)], dtype=np.uint8).reshape(1, 3))
     u, v = _uv(rgb)
@@ -41,6 +47,7 @@ def key_alpha(rgb: np.ndarray, color: str, intensity: int, shadows: int) -> np.n
 
 def despill_green_edges(rgb: np.ndarray, alpha: np.ndarray, mix: float = 0.5) -> np.ndarray:
     """Прибирає зелений відблиск ТІЛЬКИ на напівпрозорих краях (0 < alpha < 245), не змінюючи кольори всередині банера."""
+    import numpy as np
     edge = (alpha > 0) & (alpha < 245)
     if not np.any(edge):
         return rgb
@@ -53,6 +60,7 @@ def despill_green_edges(rgb: np.ndarray, alpha: np.ndarray, mix: float = 0.5) ->
 
 def apply_key(rgb: np.ndarray, color: str, intensity: int, shadows: int) -> np.ndarray:
     """RGB -> RGBA для прев'ю без спотворення кольорів усередині банера."""
+    import numpy as np
     a = key_alpha(rgb, color, intensity, shadows)
     r, g, b = hex_to_rgb(color)
     if g > r + 40 and g > b + 40:

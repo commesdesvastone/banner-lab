@@ -1,4 +1,6 @@
 import sys
+import time
+_T0 = time.perf_counter()          # замір часу до вікна (журнал: «Старт: вікно за …»)
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFont
 from ui.theme import QSS
@@ -52,6 +54,8 @@ def main():
         if inst.server is not None:
             inst.server.activated.connect(w.open_external)
         w.show()
+        app.processEvents()
+        applog.get_logger("startup").info("Старт: вікно за %.2f с (від main.py)", time.perf_counter() - _T0)
         if paths:
             w.open_external(paths, bring_front=False)
         sys.exit(app.exec())

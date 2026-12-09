@@ -10,11 +10,11 @@ from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 
 from core.models import Project, Placement, PAUSE, OVERLAY
 from core.store import Library, load_ui_state, save_ui_state
-from core.exporter import detect_best_encoder
 from .preview import PreviewView, BannerLayer, SafeZoneOverlay
 from .editor_api import EditorContext, EditorBus, connect_editor_bus
 from .dialogs import show_notice, ask_confirm
 from core.updater import DEFAULT_REPO
+from core.applog import get_logger
 from .proxy import ProxyManager
 from .common import GHOST
 from .icons import ico_fullscreen
@@ -25,6 +25,9 @@ from .mw_project import ProjectMixin
 from .mw_playback import PlaybackMixin
 from .mw_inspector import InspectorMixin
 from .mw_actions import ActionsMixin
+
+
+_log = get_logger(__name__)
 
 
 class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMixin, InspectorMixin, ActionsMixin, QMainWindow):
@@ -178,7 +181,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self.btn_compact.setChecked(True)
             self.toggle_compact(True)
 
-        threading.Thread(target=detect_best_encoder, daemon=True).start()
         self._last_update_res = None
         class _UpdSig(QObject):
             done = Signal(object)
@@ -259,6 +261,8 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         from core.settings import apply_core_settings
         self._settings = dict(s)
         apply_core_settings(s)                       # хвіст Pause (core/timing) і апаратне прискорення (exporter)
+        if hasattr(self, "k_fast") and self.k_fast.isChecked() != bool(s.get("fast_preview", True)):
+            self.k_fast.setChecked(bool(s.get("fast_preview", True)))     # → on_fast_toggled
         sec = int(s.get("autosave_s", 60))
         if sec > 0:
             self._autosave_timer.start(sec * 1000)
@@ -335,6 +339,22 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self._native_done = True
             from .winnative import apply_dark_titlebar
             apply_dark_titlebar(self)
+            QTimer.singleShot(200, self._after_shown)
+
+    def _after_shown(self):
+        """Не потрібне для першого кадру вікна — після показу і у фоні: вибір кодера (пробні запуски FFmpeg),
+        numpy для шарів прев'ю, модуль експорту."""
+        def warm():
+            import time as _t
+            t0 = _t.perf_counter()
+            try:
+                import numpy  # noqa: F401
+                from core.exporter import detect_best_encoder
+                detect_best_encoder()
+            except Exception:
+                _log.warning("Фонова підготовка після старту не вдалася", exc_info=True)
+            _log.info("Фонова підготовка (numpy, кодер): %.2f с", _t.perf_counter() - t0)
+        threading.Thread(target=warm, name="warmup", daemon=True).start()
 
     def closeEvent(self, e):
         if self._quick_export.running():

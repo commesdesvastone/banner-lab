@@ -102,6 +102,7 @@ class QueueMixin:
         if files:
             self.load_video(files[0], placements=[])
             self.auto_apply_banner(list(files))
+            self.proxies.prefetch(files[1:])          # важкі відео черги — легка копія для прев'ю заздалегідь
 
     def open_single_video(self, path: str):
         """Одне відео (кнопка «Відео» або перетягування одного файлу): черга скидається, плашки — з чистого
@@ -230,3 +231,4 @@ class QueueMixin:
         self._refresh_queue_ui()
         self.statusBar().showMessage(f"У черзі {len(base)} відео", 3000)
         self.auto_apply_banner(fresh)
+        self.proxies.prefetch(fresh)

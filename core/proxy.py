@@ -7,6 +7,18 @@ from . import fsutil
 from .probe import find_tool, run_cmd
 
 MAIN_LONG, BANNER_W = 720, 320   # довша сторона main-проксі (підходить і для 9:16)
+HEAVY_LONG = 1920                # вище 1080p (довша сторона) — прев'ю з легкої копії
+HEAVY_BITRATE = 12_000_000       # або бітрейт вище 12 Мбіт/с (телефонні 4K/60, ProRes тощо)
+
+
+def needs_proxy(src: str, width: int, height: int, duration: float) -> bool:
+    """Чи варто робити легку копію для прев'ю: вище 1080p або високий бітрейт."""
+    if max(width, height) > HEAVY_LONG:
+        return True
+    try:
+        return duration > 0 and os.path.getsize(src) * 8 / duration > HEAVY_BITRATE
+    except OSError:
+        return False
 
 
 def proxy_dir() -> Path:

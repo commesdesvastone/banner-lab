@@ -13,7 +13,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
-import numpy as np
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    import numpy as np
 from .chroma import ffmpeg_key_chain
 from .probe import find_tool, probe, _NOWIN
 from .bbox import content_bbox
@@ -83,6 +85,7 @@ def load_cached(key: tuple, directory: Path | None = None) -> KeyedClip | None:
     meta_p, data_p = d / f"{name}.json", d / f"{name}.npy"
     try:
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        import numpy as np
         frames = np.load(data_p, mmap_mode="c")
         if frames.ndim != 4 or frames.shape[3] != 4 or len(frames) != meta["n"]:
             raise ValueError("пошкоджений кеш")
@@ -111,6 +114,7 @@ def save_cached(key: tuple, clip: KeyedClip, directory: Path | None = None,
     name = _disk_name(key)
     try:
         tmp = fsutil.tmp_for(d / f"{name}.npy")
+        import numpy as np
         np.save(tmp, np.ascontiguousarray(clip.frames), allow_pickle=False)
         if not fsutil.replace(tmp, d / f"{name}.npy"):
             return
@@ -194,6 +198,7 @@ def get_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int
 def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int,
                      cancel: Callable[[], bool] | None = None) -> KeyedClip | None:
     """Блокуюча функція (запускати у фоновому потоці). None — якщо не вдалося."""
+    import numpy as np
     try:
         info = probe(path)
     except Exception:

@@ -11,6 +11,7 @@ from core.models import PAUSE
 from core.timing import (banner_envelope, banner_opacity, banner_y_offset, dim_factor, output_time,
                          visible_window)
 from core.probe import probe
+from core.proxy import needs_proxy
 from .timeline import fmt_time
 from .preview import BannerLayer
 from .dialogs import show_notice
@@ -82,7 +83,7 @@ class PlaybackMixin:
 
     def apply_main_source(self, path, pos_ms, resume):
         use = path
-        if self.k_fast.isChecked() and self.info and max(self.info.width, self.info.height) > 1280:
+        if self.k_fast.isChecked() and self.info and needs_proxy(path, self.info.width, self.info.height, self.info.duration):
             pp = self.proxies.path_for(path, "main")
             if pp: use = pp
             else: self.proxies.request(path, "main", self.info.has_audio)

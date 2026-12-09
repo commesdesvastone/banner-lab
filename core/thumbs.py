@@ -2,11 +2,15 @@
 from __future__ import annotations
 import hashlib
 import os
+import time
 from pathlib import Path
 from .chroma import ffmpeg_key_chain
 from .probe import find_tool, probe, run_cmd
 from .store import app_dir
 from . import fsutil
+from .applog import get_logger
+
+_log = get_logger(__name__)
 
 
 def _thumb_dir() -> Path:
@@ -27,6 +31,7 @@ def make_thumb(src: str, width: int = 192, key: tuple | None = None, at: float =
         out = thumb_path(src, tag)
         if out.exists() and out.stat().st_size > 100:
             return str(out)
+        t0 = time.perf_counter()
         info = probe(src)
         t = max(0.0, min(info.duration - 0.05, info.duration * at)) if info.duration else 0.0
         vf = [f"scale={width}:-2:flags=bicubic"]
@@ -37,9 +42,10 @@ def make_thumb(src: str, width: int = 192, key: tuple | None = None, at: float =
         r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", src,
                      "-frames:v", "1", "-vf", ",".join(vf), str(tmp)])
         if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, out):
+            _log.info("Мініатюра %s: %.2f с", os.path.basename(src), time.perf_counter() - t0)
             return str(out)
     except Exception:
-        pass
+        _log.warning("Мініатюру не створено: %s", os.path.basename(src), exc_info=True)
     return None
 
 

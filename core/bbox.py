@@ -7,7 +7,6 @@
 from __future__ import annotations
 import functools
 import os
-import numpy as np
 from .chroma import ffmpeg_key_chain
 from .probe import find_tool, _NOWIN
 
@@ -48,6 +47,7 @@ def _bbox_cached(path: str, mtime: int, size: int, src_w: int, src_h: int,
     n = len(raw) // fb
     if n == 0:
         return None
+    import numpy as np                     # лениво: старт програми не чекає numpy
     alpha = np.frombuffer(raw[: n * fb], np.uint8).reshape(n, sh, SAMPLE_W, 4)[..., 3]
     mask = alpha.max(axis=0) > 8            # об'єднання по всіх кадрах
     if not mask.any():
