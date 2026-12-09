@@ -178,8 +178,10 @@ class QueueMixin:
             # (окреме відео експорт не заповнює сам — там «авто» не буває)
             auto = has_q and path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
             sub = f"{len(pls)} плашок" if pls else ("авто" if auto else "без плашок")
-            it = QListWidgetItem(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False),
-                                 f"{os.path.basename(path)}\n{sub}")
+            ico = self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False)
+            if ("vid", path) in self._thumb_pending:
+                sub += " · завантаження…"
+            it = QListWidgetItem(ico, f"{os.path.basename(path)}\n{sub}")
             it.setToolTip(path); self.queue_list.addItem(it)
         self.queue_list.setCurrentRow(cur)
         self.queue_list.setFixedHeight(min(236, 8 + 58 * len(items)))
@@ -190,6 +192,14 @@ class QueueMixin:
                                       "Прибрати всі плашки з цього відео (Ctrl+Z — відновити)")
         self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
         self.btn_q_next.setEnabled(has_q and self._queue_idx < n - 1)
+
+    def _update_queue_icon(self, path: str):
+        """Мініатюра одного відео готова: оновити лише його рядок, а не перебудовувати всю чергу."""
+        for i in range(self.queue_list.count()):
+            it = self.queue_list.item(i)
+            if it.toolTip() == path:
+                it.setIcon(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False))
+                it.setText(it.text().replace(" · завантаження…", ""))
 
     def add_videos_to_queue(self):
         """«+» у черзі: додати відео до вже відкритих, не втрачаючи розставлених плашок."""

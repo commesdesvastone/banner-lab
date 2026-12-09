@@ -61,7 +61,7 @@ def writer(k):
     try:
         for i in range(40):
             store.save_ui_state({"k": k, "i": i})
-    except BaseException as e:   # noqa: BLE001
+    except BaseException as e:
         errs.append(e)
 
 

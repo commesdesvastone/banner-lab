@@ -2,11 +2,11 @@
 (Частина MainWindow; методи працюють з тим самим self.)"""
 import copy
 import os
-import threading
 from PySide6.QtCore import Qt, QUrl, QTimer, QSizeF
 from PySide6.QtWidgets import (QFileDialog)
 from PySide6.QtMultimedia import QMediaPlayer
 
+from core import bgpool
 from core.models import PAUSE
 from core.timing import (banner_envelope, banner_opacity, banner_y_offset, dim_factor, output_time,
                          visible_window)
@@ -327,10 +327,17 @@ class PlaybackMixin:
         key = ("strip", path)
         if key in self._thumbs:
             self.timeline.set_strip(self._thumbs[key] or None); return
+        if key in self._thumb_pending:
+            return
+        self._thumb_pending.add(key)
         def run():
             from core.thumbs import make_strip
-            self._thumb_sig.done.emit(key, make_strip(path) or "")
-        threading.Thread(target=run, daemon=True).start()
+            out = None
+            try:
+                out = make_strip(path)
+            finally:
+                self._thumb_sig.done.emit(key, out or "")
+        bgpool.shared().submit(run, bgpool.URGENT)   # смуга відкритого відео — раніше за мініатюри черги
 
     def _update_pause_badge(self):
         """Значок «⏸ PAUSE · 1.8 / 4.0 с» поверх прев'ю, поки триває пауза з плашкою."""

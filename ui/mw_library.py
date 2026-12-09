@@ -1,13 +1,13 @@
 """Бібліотека плашок: профілі, мініатюри, редактор обрізки.
 (Частина MainWindow; методи працюють з тим самим self.)"""
 import os
-import threading
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPen, QIcon, QPixmap, QPainter
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog,
                                QInputDialog, QMenu)
 
+from core import bgpool
 from core.models import PAUSE
 from core.probe import probe
 from core.timing import clip_play_length
@@ -25,10 +25,20 @@ class LibraryMixin:
                 self._thumb_pending.add(key)
                 def run(k=key, sp=src, kp=key_params, w=size[0] * 2):
                     from core.thumbs import make_thumb
-                    out = make_thumb(sp, width=w, key=kp)
-                    self._thumb_sig.done.emit(k, out or "")
-                threading.Thread(target=run, daemon=True).start()
+                    out = None
+                    try:
+                        out = make_thumb(sp, width=w, key=kp)
+                    finally:
+                        self._thumb_sig.done.emit(k, out or "")
+                bgpool.shared().submit(run)          # не більше 2 ffmpeg одночасно (див. core/bgpool.py)
             return ico_film()
+        ck = (key, size, checker, path)
+        if ck not in self._icon_cache:            # готова іконка: не перемальовувати на кожне оновлення списку
+            self._icon_cache[ck] = self._render_thumb(path, size, checker)
+        return self._icon_cache[ck]
+
+    @staticmethod
+    def _render_thumb(path, size, checker):
         W, H = size
         pm = QPixmap(W, H); pm.fill(QColor("#1a1822"))
         g = QPainter(pm)
@@ -56,7 +66,7 @@ class LibraryMixin:
             if self.project.video_path == key[1]:
                 self.timeline.set_strip(path or None)
         else:
-            self._refresh_queue_ui()
+            self._update_queue_icon(key[1])
 
     def refresh_profiles(self):
         cur = self.current_profile_id

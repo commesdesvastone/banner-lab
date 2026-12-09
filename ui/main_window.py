@@ -135,7 +135,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         class _ThumbSig(QObject):
             done = Signal(object, str)
         self._thumb_sig = _ThumbSig(self); self._thumb_sig.done.connect(self._on_thumb_ready)
-        self._thumbs: dict = {}; self._thumb_pending: set = set()
+        self._thumbs: dict = {}; self._thumb_pending: set = set(); self._icon_cache: dict = {}
         self._lib_save_timer = QTimer(self); self._lib_save_timer.setSingleShot(True); self._lib_save_timer.setInterval(400)
         self._lib_save_timer.timeout.connect(lambda: self.library.save())
         self.build_ui()
@@ -178,6 +178,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self._autosave)
         QTimer.singleShot(700, self._offer_recovery)
+        from core.watchdog import Watchdog         # зависання інтерфейсу > 2 с → стек у журнал
+        self._watchdog = Watchdog().start()
+        self._wd_timer = QTimer(self); self._wd_timer.timeout.connect(self._watchdog.beat); self._wd_timer.start(500)
         self._upd_timer = QTimer(self); self._upd_timer.setInterval(6 * 60 * 60 * 1000)  # раз на 6 год (GitHub API: 60 запитів/год без токена)
         self._upd_timer.timeout.connect(self.check_updates_silent)
         self.apply_settings(self._settings)
