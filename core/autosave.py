@@ -1,11 +1,11 @@
 """Автозбереження незбереженого проєкту і відновлення після збою (без Qt)."""
 from __future__ import annotations
 import json
-import os
 import time
 from pathlib import Path
 from .models import Project
 from .store import app_dir
+from . import fsutil
 
 
 def _dir() -> Path:
@@ -15,12 +15,11 @@ def _dir() -> Path:
 def write(project: Project, original_path: str | None):
     """Атомарно зберігає копію проєкту і відомості про неї."""
     d = _dir()
-    tmp = d / "autosave.tmp"
-    tmp.write_text(project.to_json(), encoding="utf-8")
-    os.replace(tmp, d / "autosave.bsproj")
+    if not fsutil.write_text(d / "autosave.bsproj", project.to_json()):
+        return
     meta = {"original_path": original_path or "", "saved_at": time.time(),
             "video_path": project.video_path, "placements": len(project.placements)}
-    (d / "autosave.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    fsutil.write_text(d / "autosave.json", json.dumps(meta, ensure_ascii=False))
 
 
 def pending() -> dict | None:

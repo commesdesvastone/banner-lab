@@ -5,6 +5,7 @@ import copy
 from pathlib import Path
 from .models import BannerProfile, PatternTemplate, new_id
 from .applog import get_logger
+from . import fsutil
 
 _log = get_logger(__name__)
 
@@ -26,11 +27,13 @@ def load_ui_state() -> dict:
         return {}
 
 
-def save_ui_state(state: dict):
-    p = app_dir() / "ui_state.json"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+def save_ui_state(state: dict) -> bool:
+    """Стан інтерфейсу некритичний: невдача лише в журнал, без винятку (викликається зі слотів Qt)."""
+    try:
+        return fsutil.write_text(app_dir() / "ui_state.json", json.dumps(state, ensure_ascii=False, indent=2))
+    except Exception:
+        _log.warning("Не вдалося зберегти стан інтерфейсу", exc_info=True)
+        return False
 
 
 class Library:
@@ -52,13 +55,10 @@ class Library:
         self.profiles = {p["id"]: BannerProfile.from_dict(p) for p in d.get("profiles", [])}
         self.templates = [PatternTemplate.from_dict(t) for t in d.get("templates", [])]
 
-    def save(self):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({
+    def save(self) -> bool:
+        return fsutil.write_text(self.path, json.dumps({
             "profiles": [p.to_dict() for p in self.profiles.values()],
-            "templates": [t.to_dict() for t in self.templates]}, ensure_ascii=False, indent=2),
-            encoding="utf-8")
-        os.replace(tmp, self.path)
+            "templates": [t.to_dict() for t in self.templates]}, ensure_ascii=False, indent=2))
 
     # --- профілі ---
     def add_profile(self, path: str, name: str | None = None) -> BannerProfile:

@@ -6,6 +6,7 @@ from pathlib import Path
 from .chroma import ffmpeg_key_chain
 from .probe import find_tool, probe, run_cmd
 from .store import app_dir
+from . import fsutil
 
 
 def _thumb_dir() -> Path:
@@ -32,11 +33,10 @@ def make_thumb(src: str, width: int = 192, key: tuple | None = None, at: float =
         if key:
             vf += ["format=yuv444p", ffmpeg_key_chain(*key)]
         vf.append("format=rgba")
-        tmp = out.with_suffix(".tmp.png")
+        tmp = fsutil.tmp_for(out)
         r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", src,
                      "-frames:v", "1", "-vf", ",".join(vf), str(tmp)])
-        if r.returncode == 0 and tmp.exists():
-            os.replace(tmp, out)
+        if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, out):
             return str(out)
     except Exception:
         pass
@@ -55,7 +55,7 @@ def make_strip(src: str, frames: int = 24, height: int = 56) -> str | None:
         if not info.duration:
             return None
         rate = frames / max(0.5, info.duration)
-        tmp = out.with_suffix(".tmp.png")
+        tmp = fsutil.tmp_for(out)
         r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-skip_frame", "nokey", "-i", src, "-an",
                      "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
                      f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
@@ -66,8 +66,7 @@ def make_strip(src: str, frames: int = 24, height: int = 56) -> str | None:
                          "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
                      f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
                          "-frames:v", "1", str(tmp)])
-        if r.returncode == 0 and tmp.exists():
-            os.replace(tmp, out)
+        if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, out):
             return str(out)
     except Exception:
         pass

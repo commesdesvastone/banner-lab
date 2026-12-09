@@ -5,7 +5,6 @@ r"""Налаштування програми (вікно «Налаштуван
 """
 from __future__ import annotations
 import json
-import os
 from pathlib import Path
 from .applog import get_logger
 from .store import app_dir
@@ -67,11 +66,9 @@ def load_settings(path: Path | str | None = None) -> dict:
     return _valid(d)
 
 
-def save_settings(s: dict, path: Path | str | None = None) -> None:
-    p = Path(path) if path else settings_path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_valid(s), ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+def save_settings(s: dict, path: Path | str | None = None) -> bool:
+    from . import fsutil
+    return fsutil.write_text(Path(path) if path else settings_path(), json.dumps(_valid(s), ensure_ascii=False, indent=2))
 
 
 def apply_core_settings(s: dict) -> None:

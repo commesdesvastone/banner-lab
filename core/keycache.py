@@ -18,6 +18,7 @@ from .chroma import ffmpeg_key_chain
 from .probe import find_tool, probe, _NOWIN
 from .bbox import content_bbox
 from .applog import get_logger
+from . import fsutil
 
 _log = get_logger(__name__)
 
@@ -109,12 +110,13 @@ def save_cached(key: tuple, clip: KeyedClip, directory: Path | None = None,
     d = directory or _disk_dir()
     name = _disk_name(key)
     try:
-        tmp = d / f"{name}.tmp.npy"
+        tmp = fsutil.tmp_for(d / f"{name}.npy")
         np.save(tmp, np.ascontiguousarray(clip.frames), allow_pickle=False)
-        os.replace(tmp, d / f"{name}.npy")
+        if not fsutil.replace(tmp, d / f"{name}.npy"):
+            return
         meta = {"n": len(clip.frames), "fps": clip.fps, "full_w": clip.full_w, "full_h": clip.full_h,
                 "off_x": clip.off_x, "off_y": clip.off_y, "src": os.path.basename(str(key[0]))}
-        (d / f"{name}.json").write_text(json.dumps(meta), encoding="utf-8")
+        fsutil.write_text(d / f"{name}.json", json.dumps(meta))
     except OSError:
         _log.warning("Не вдалося записати кеш кадрів", exc_info=True)
         return

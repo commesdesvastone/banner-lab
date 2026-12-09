@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 from .store import app_dir
+from . import fsutil
 from .probe import find_tool, run_cmd
 
 MAIN_LONG, BANNER_W = 720, 320   # довша сторона main-проксі (підходить і для 9:16)
@@ -27,7 +28,7 @@ def existing(src: str, kind: str):
 
 
 def make_proxy(src: str, kind: str, has_audio: bool = True) -> str:
-    dst = proxy_path(src, kind); tmp = dst.with_suffix(".tmp.mp4")
+    dst = proxy_path(src, kind); tmp = fsutil.tmp_for(dst)
     if kind == "main":
         vf = f"scale='if(gt(iw,ih),min({MAIN_LONG},iw),-2)':'if(gt(iw,ih),-2,min({MAIN_LONG},ih))'"
     else:
@@ -42,8 +43,8 @@ def make_proxy(src: str, kind: str, has_audio: bool = True) -> str:
     err = ""
     for a in attempts:
         r = run_cmd(a + ["-movflags", "+faststart", str(tmp)])
-        if r.returncode == 0 and tmp.exists():
-            os.replace(tmp, dst); return str(dst)
+        if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, dst):
+            return str(dst)
         err = r.stderr
         try: tmp.unlink()
         except OSError: pass
