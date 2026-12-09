@@ -94,7 +94,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self.project_path, self.dirty = None, False
         self.selected_id = None
         self.current_profile_id = self._ui_state.get("last_profile_id")
-        self.active_template_name = self._ui_state.get("active_template", "")
         self.mode_new = PAUSE; self.eyedrop = False; self._updating = False
         self.layers: dict[str, BannerLayer] = {}
         self.ghost = Placement(id=GHOST, mode=OVERLAY, duration=1e9)
@@ -189,7 +188,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         # оновлюємо, а не перезаписуємо: інші модулі (експорт, оновлення, останні проєкти) теж зберігають сюди
         self._ui_state.update({
             "compact": self._compact,
-            "active_template": self.active_template_name,
             "last_profile_id": self.current_profile_id,
             "safe_zone": self.btn_safe_zone.isChecked() if hasattr(self, "btn_safe_zone") else False,
             "timeline": self.btn_tl_toggle.isChecked() if hasattr(self, "btn_tl_toggle") else True,

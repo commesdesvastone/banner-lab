@@ -211,20 +211,23 @@ def download_and_prepare_update(download_url: str, app_dir: str | Path, progress
                                 sha256: str = "") -> Path:
     if not download_url:
         raise RuntimeError("Немає посилання для завантаження оновлення.")
+    zp = _download(download_url, "update.zip", sha256, progress_cb,
+                   "Контрольна сума оновлення не збігається — архів пошкоджений або підмінений. Оновлення скасовано.")
+    return prepare_update_from_zip(zp, app_dir, tag=tag)
+
+
+def _download(url: str, name: str, sha256: str, progress_cb, bad_sum_msg: str) -> Path:
+    """Завантажити у %TEMP%\\bannerlab_update\\name з прогресом і перевіркою SHA-256 (порожня — без перевірки)."""
     work = Path(tempfile.gettempdir()) / "bannerlab_update"
     work.mkdir(parents=True, exist_ok=True)
-    zp = work / "update.zip"
-
+    dst = work / name
     digest = hashlib.sha256()
-    req = _https_request(download_url, headers={"User-Agent": "BannerLab-Updater/1.0"})
+    req = _https_request(url, headers={"User-Agent": "BannerLab-Updater/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 — лише https, див. _https_request
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
-        with open(zp, "wb") as f:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
+        with open(dst, "wb") as f:
+            while chunk := resp.read(65536):
                 f.write(chunk)
                 digest.update(chunk)
                 done += len(chunk)
@@ -232,14 +235,11 @@ def download_and_prepare_update(download_url: str, app_dir: str | Path, progress
                     progress_cb(min(99, int(done * 100 / total)))
     expected = (sha256 or "").strip().lower()
     if expected and digest.hexdigest() != expected:
-        try:
-            zp.unlink()
-        except OSError:
-            pass
-        raise RuntimeError("Контрольна сума оновлення не збігається — архів пошкоджений або підмінений. Оновлення скасовано.")
+        dst.unlink(missing_ok=True)
+        raise RuntimeError(bad_sum_msg)
     if progress_cb:
         progress_cb(100)
-    return prepare_update_from_zip(zp, app_dir, tag=tag)
+    return dst
 
 
 def launch_updater_script(bat_path: str | Path):
@@ -253,24 +253,8 @@ def launch_updater_script(bat_path: str | Path):
 
 def download_installer(url: str, sha256: str = "", progress_cb=None) -> Path:
     """Для встановленої (.exe) версії: завантажує BannerLab_Setup.exe з релізу і перевіряє SHA-256."""
-    import hashlib
-    work = Path(tempfile.gettempdir()) / "bannerlab_update"; work.mkdir(parents=True, exist_ok=True)
-    dst = work / "BannerLab_Setup.exe"
-    h = hashlib.sha256()
-    req = _https_request(url, headers={"User-Agent": "BannerLab-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 — лише https, див. _https_request
-        total = int(resp.headers.get("Content-Length") or 0); done = 0
-        with open(dst, "wb") as f:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk: break
-                f.write(chunk); h.update(chunk); done += len(chunk)
-                if progress_cb and total > 0: progress_cb(min(99, int(done * 100 / total)))
-    if sha256 and h.hexdigest().lower() != sha256.lower():
-        dst.unlink(missing_ok=True)
-        raise RuntimeError("Контрольна сума інсталятора не збігається — файл пошкоджений або підмінений. Оновлення скасовано.")
-    if progress_cb: progress_cb(100)
-    return dst
+    return _download(url, "BannerLab_Setup.exe", sha256, progress_cb,
+                     "Контрольна сума інсталятора не збігається — файл пошкоджений або підмінений. Оновлення скасовано.")
 
 
 def launch_installer(path: str | Path):

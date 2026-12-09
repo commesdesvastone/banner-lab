@@ -56,16 +56,12 @@ def make_strip(src: str, frames: int = 24, height: int = 56) -> str | None:
             return None
         rate = frames / max(0.5, info.duration)
         tmp = fsutil.tmp_for(out)
-        r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-skip_frame", "nokey", "-i", src, "-an",
-                     "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
-                     f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
-                     "-frames:v", "1", "-fps_mode", "vfr", str(tmp)])
+        ff = [find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin"]
+        vf = ["-an", "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
+              f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1", "-frames:v", "1"]
+        r = run_cmd(ff + ["-skip_frame", "nokey", "-i", src] + vf + ["-fps_mode", "vfr", str(tmp)])
         if r.returncode != 0 or not tmp.exists():
-            # запасний варіант без skip_frame (деякі кодеки)
-            r = run_cmd([find_tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-i", src, "-an",
-                         "-vf", f"tpad=stop_mode=clone:stop_duration={info.duration:.3f},fps={rate:.5f},"
-                     f"scale=-2:{height}:flags=fast_bilinear,tile={frames}x1",
-                         "-frames:v", "1", str(tmp)])
+            r = run_cmd(ff + ["-i", src] + vf + [str(tmp)])   # запасний варіант без skip_frame (деякі кодеки)
         if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, out):
             return str(out)
     except Exception:

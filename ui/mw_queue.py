@@ -18,11 +18,7 @@ class QueueMixin:
                 e.acceptProposedAction(); return
 
     def dragMoveEvent(self, e):
-        if e.mimeData().hasUrls():
-            vids = [u for u in e.mimeData().urls() if Path(u.toLocalFile()).suffix.lower() in VIDEO_EXTS]
-            if vids:
-                self.drop_overlay.start(len(vids))
-                e.acceptProposedAction(); return
+        self.dragEnterEvent(e)
 
     def dragLeaveEvent(self, e):
         self.drop_overlay.stop()

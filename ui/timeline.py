@@ -113,9 +113,6 @@ class TimelineWidget(QWidget):
     def fit(self, width):
         self.pps = max(4.0, (width - 2 * LEFT - 40) / max(1.0, self.duration)); self.refresh()
 
-    def zoom_by(self, factor: float):
-        self.pps = min(400.0, max(4.0, self.pps * factor)); self.refresh()
-
     # --- магнітне притягування країв ---
     def _snap_targets(self, exclude_id: str) -> list[float]:
         targets = [0.0, self.duration, self.playhead]

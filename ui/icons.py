@@ -130,38 +130,6 @@ def ico_compact(color: str = "#b8b3c7") -> QIcon:
     return QIcon(pm)
 
 
-def ico_preview(color: str = "#d6d3e0") -> QIcon:
-    pm, p = _canvas(32)
-    pen = QPen(QColor(color), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.drawRoundedRect(QRectF(8, 4.5, 16, 23), 3.5, 3.5)
-    p.drawRoundedRect(QRectF(11, 12, 10, 7), 2, 2)
-    p.end()
-    return QIcon(pm)
-
-
-def ico_info(color: str = "#ff5c85") -> QIcon:
-    pm, p = _canvas(32)
-    pen = QPen(QColor(color), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.drawEllipse(QRectF(5, 5, 22, 22))
-    p.drawLine(QPointF(16, 15), QPointF(16, 21.5))
-    p.setBrush(QBrush(QColor(color))); p.setPen(Qt.PenStyle.NoPen)
-    p.drawEllipse(QPointF(16, 10.5), 1.6, 1.6)
-    p.end()
-    return QIcon(pm)
-
-
-def ico_arrow_right(color: str = "#ff5c85") -> QIcon:
-    pm, p = _canvas(32)
-    pen = QPen(QColor(color), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.drawLine(QPointF(6, 16), QPointF(25, 16))
-    p.drawPolyline([QPointF(18, 9.5), QPointF(25, 16), QPointF(18, 22.5)])
-    p.end()
-    return QIcon(pm)
-
-
 def ico_fullscreen(exit_: bool = False, color: str = "#b9b4c6") -> QIcon:
     """Дві діагональні стрілки: назовні — «на весь екран», всередину — «вийти»."""
     pm, p = _canvas(32)

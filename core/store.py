@@ -80,13 +80,3 @@ class Library:
         for k, v in profiles.items():
             self.profiles.setdefault(k, v)
         self.save()
-
-    # --- шаблони ---
-    def save_template(self, t: PatternTemplate):
-        self.templates = [x for x in self.templates if x.name != t.name] + [t]; self.save()
-
-    def delete_template(self, name: str):
-        self.templates = [x for x in self.templates if x.name != name]; self.save()
-
-    def template_by_name(self, name: str):
-        return next((x for x in self.templates if x.name == name), None)

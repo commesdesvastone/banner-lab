@@ -92,13 +92,6 @@ def test_models_and_store():
     assert lib2.profiles[c.id].name == "Renamed"
     lib2.delete(c.id)
     assert c.id not in lib2.profiles
-
-    tpl = PatternTemplate(name="T1", mode=OVERLAY, start=10, interval=25, duration=5,
-                          profile_ids=[p1.id], timing_mode="percent", end_margin=2.0)
-    lib2.save_template(tpl)
-    assert lib2.template_by_name("T1") is not None
-    lib2.delete_template("T1")
-    assert lib2.template_by_name("T1") is None
     print("[OK] Models & Library CRUD verified")
 
 
@@ -292,7 +285,7 @@ for _cls in [merged_mainwindow(ROOT)]:
                         if isinstance(_e, ast.Attribute) and isinstance(_e.value, ast.Name) and _e.value.id == "self": _asg.add(_e.attr)
     _usd = {n.attr for n in ast.walk(_cls) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"}
     _qt = {'width','isActiveWindow','resize','setAcceptDrops','setCentralWidget','setMinimumSize','setProperty','setStatusBar','setWindowIcon','setWindowTitle','size','statusBar','style','windowIcon',
-           'showFullScreen','showMaximized','showNormal','windowState'}
+           'showFullScreen','showMaximized','showNormal','windowState','isMinimized','raise_','activateWindow'}
     _miss = sorted(_usd - _asg - _mth - _qt)
     assert not _miss, f"MainWindow missing: {_miss}"
 print("[OK] MainWindow AST check passed")
