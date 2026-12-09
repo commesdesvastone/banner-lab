@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog)
 
-from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME
+from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME, QUEUE_ICON, QUEUE_ROW_H
 
 
 class QueueMixin:
@@ -189,18 +189,16 @@ class QueueMixin:
             # (окреме відео експорт не заповнює сам — там «авто» не буває)
             auto = has_q and path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
             sub = f"{len(pls)} плашок" if pls else ("авто" if auto else "без плашок")
-            ico = self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False)
+            ico = self._thumb_icon(("vid", path), path, None, size=QUEUE_ICON, checker=False)
             if ("vid", path) in self._thumb_pending:
                 sub += " · завантаження…"
             it = QListWidgetItem(ico, f"{os.path.basename(path)}\n{sub}")
             it.setToolTip(path); self.queue_list.addItem(it)
         self.queue_list.setCurrentRow(cur)
-        self.queue_list.setFixedHeight(min(236, 8 + 58 * len(items)))
+        self.queue_list.setFixedHeight(min(236, 6 + QUEUE_ROW_H * len(items)))
         self.queue_list.blockSignals(False)
-        self.btn_clear_cur.setVisible(has_q)
-        self.btn_clear_pls.setText(f"Видалити плашки на всіх відео ({n})" if has_q else "Видалити всі плашки на відео")
-        self.btn_clear_pls.setToolTip("Прибрати плашки з усіх відео пачки (Ctrl+Z — відновити)" if has_q else
-                                      "Прибрати всі плашки з цього відео (Ctrl+Z — відновити)")
+        self.act_clear_all.setVisible(has_q)
+        self.act_clear_all.setText(f"Видалити на всіх відео ({n})")
         self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
         self.btn_q_next.setEnabled(has_q and self._queue_idx < n - 1)
 
@@ -209,7 +207,7 @@ class QueueMixin:
         for i in range(self.queue_list.count()):
             it = self.queue_list.item(i)
             if it.toolTip() == path:
-                it.setIcon(self._thumb_icon(("vid", path), path, None, size=(28, 48), checker=False))
+                it.setIcon(self._thumb_icon(("vid", path), path, None, size=QUEUE_ICON, checker=False))
                 it.setText(it.text().replace(" · завантаження…", ""))
 
     def add_videos_to_queue(self):

@@ -157,7 +157,7 @@ w.open_single_video(S); wait(); w.fill_profile_full(p); k = len(w.project.placem
 w.clear_video(); wait(); assert w.orig_video == "" and w.queue_list.count() == 0
 w.undo(); wait(); assert w.orig_video == S and len(w.project.placements) == k
 print("[OK] remove video from queue: ×, Delete, current/last video, export count, undo/redo")
-assert w.btn_clear_v.text() == "Закрити відео" and "черги" in w.btn_clear_v.toolTip()
-assert w.btn_clear_pls.text() == "Видалити всі плашки на відео"
+assert w.btn_clear_v.accessibleName() == "Закрити відео" and "черги" in w.btn_clear_v.toolTip()
+assert w.act_clear_cur.text() == "Видалити на цьому відео"
 print("[OK] clear labels: «Закрити відео», «Видалити всі плашки на відео»")
 os._exit(0)

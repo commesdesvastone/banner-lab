@@ -212,9 +212,11 @@ class InspectorMixin:
             self._update_insp_header(pl, prof)
             # поля конкретної появи показуємо лише коли її вибрано
             if hasattr(self, "_form_place"):
-                for wd in (self._times_w, self.k_audio, self.lbl_pos_hint, self._pos_row, self.b_edit_ban, self.apply_card):
-                    try: self._form_place.setRowVisible(wd, bool(pl))
-                    except Exception: wd.setVisible(bool(pl))
+                changed = bool(pl) and self._selection_changed(self._sel_for_edit())
+                for wd, on in ((self._times_w, bool(pl)), (self.k_audio, bool(pl)), (self.lbl_pos_hint, bool(pl)),
+                               (self._pos_row, bool(pl)), (self.b_edit_ban, bool(pl)), (self.apply_card, changed)):
+                    try: self._form_place.setRowVisible(wd, on)
+                    except Exception: wd.setVisible(on)
 
             self.g_place.setEnabled(bool(pl)); self.g_fx.setEnabled(bool(pl))
             if hasattr(self, "g_newdef"):            # нічого не вибрано: налаштування профілю для нових плашок

@@ -72,7 +72,7 @@ _cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max = _old; w.refresh_inspector()
 w.select_placement(pls[1].id); wait()
 assert w.lbl_param_info.text() == f"{p.name} · поява 2 з {k}", w.lbl_param_info.text()
 assert "a.mp4" in w.lbl_sel_sub.text() and "–" in w.lbl_sel_sub.text()
-assert w.apply_card.isVisible() and w.b_center.isVisible() and w.b_reset_pos.isVisible()
+assert not w.apply_card.isVisible() and w.b_center.isVisible() and w.b_reset_pos.isVisible(), "без змін картки немає"
 assert w.b_apply_all.text() == f"Застосувати до всіх {m} появ «{p.name}»", w.b_apply_all.text()
 assert w.b_apply_video.text() == f"Лише на цьому відео ({k})"
 assert not w.b_revert.isEnabled()
@@ -80,8 +80,9 @@ assert not w.b_revert.isEnabled()
 # зміни — лише ця поява; «Скасувати зміни» повертає стан на момент вибору
 w.on_item_moved(pls[1].id, 0.2, 0.3); w.on_item_scaled(pls[1].id, 0.6); w.s_dur.setValue(2.0); wait()
 assert pls[1].cx == 0.2 and pls[0].cx is None and pls[1].duration == 2.0
-assert w.b_revert.isEnabled()
+assert w.b_revert.isEnabled() and w.apply_card.isVisible(), "є зміни — картка «Застосувати до всіх» з'являється"
 w.revert_selection_changes(); wait()
+assert not w.apply_card.isVisible(), "після «Скасувати зміни» картка ховається"
 q1 = w.placement_by_id(pls[1].id)
 assert q1.cx is None and q1.scale is None and q1.duration == 3.0, (q1.cx, q1.scale, q1.duration)
 w.undo(); wait()                                       # один Ctrl+Z — знову змінена

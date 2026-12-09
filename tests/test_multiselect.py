@@ -57,8 +57,8 @@ NO, CTRL, SHIFT = Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlMod
 L = Qt.MouseButton.LeftButton
 
 # Ctrl+A / «Вибрати всі» → Delete прибирає всі; один Ctrl+Z повертає
-w.btn_sel_all.click(); wait()
-assert len(w.selected_ids) == len(pls) and w.btn_sel_all.text() == "Вибрати всі"
+w.act_sel_all.trigger(); wait()
+assert len(w.selected_ids) == len(pls) and w.act_sel_all.text().startswith("Вибрати всі")
 assert "Вибрано" in w.lbl_param_info.text()
 w.delete_selected(); wait()
 assert w.project.placements == []

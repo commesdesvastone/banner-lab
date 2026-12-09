@@ -41,7 +41,7 @@ class ActionsMixin:
             self._upd_text = "Оновити"; self.btn_update.setText(self._upd_text)
             self.btn_update.setIcon(ico_update("#544f63"))
             self.btn_update.setObjectName("ghost")
-            self.btn_update.setToolTip(f"Оновлень немає (v{APP_VERSION}). Налаштування: Меню ▾ → Налаштування…")
+            self.btn_update.setToolTip(f"Оновлень немає (v{APP_VERSION}). Налаштування: ☰ → Налаштування…")
         self.btn_update.style().unpolish(self.btn_update)
         self.btn_update.style().polish(self.btn_update)
         self._adapt_header()

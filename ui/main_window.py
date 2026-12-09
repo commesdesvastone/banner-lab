@@ -233,7 +233,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._save_state()
 
     def open_settings(self):
-        """Меню ▾ → «Налаштування…» (Ctrl+,): одне окреме вікно з налаштуваннями програми.
+        """☰ → «Налаштування…» (Ctrl+,): одне окреме вікно з налаштуваннями програми.
         «Застосувати» і «OK» зберігають і одразу застосовують (apply_settings), «Скасувати» закриває без змін."""
         from .dialogs import SettingsDialog
         d = SettingsDialog(self)
@@ -287,7 +287,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
                 w.show()
             self._fs_hidden = []
             self.tools_col_set(not self._compact)
-            self.phone_frame.setMaximumWidth(540)
+            self.phone_frame.setMaximumWidth(680)
             self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setToolTip("На весь екран (F)")
             prev = getattr(self, "_fs_prev_state", Qt.WindowState.WindowNoState)
             if prev & Qt.WindowState.WindowMaximized:
@@ -315,7 +315,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self.lbl_projname.setVisible(full and w >= 1320)
         self.lbl_saved.setVisible(full and w >= 1420)
         self.btn_update.setText(getattr(self, "_upd_text", "Оновити") if w >= 1100 else "")
-        self.btn_proj.setText("Меню ▾" if w >= 1000 else "▾")
 
     def showEvent(self, e):
         super().showEvent(e)

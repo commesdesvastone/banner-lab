@@ -141,9 +141,8 @@ for fs in (False, True):
     assert w.btn_fullscreen.parent() is not w.view and not w.view.isAncestorOf(w.btn_fullscreen)
     fr, br = _frame_rect_global(), _btn_rect_global(); print("fullscreen", fs, "frame", fr, "button", br)
     assert not fr.intersects(br), ("кнопка перекриває кадр", fs, fr, br)
-    assert w.tools_col.indexOf(w.btn_fullscreen) == 0
 w.btn_fullscreen.setChecked(False); w.btn_safe_zone.setChecked(False); app.processEvents()
-print("[OK] fullscreen button lives in the tool column, never over the frame / Safe-zone")
+print("[OK] fullscreen button lives in the playback row, never over the frame / Safe-zone")
 # --- кнопки «Автозаповнення» в шапці більше немає (дублювала «Додати на відео»)
 from PySide6.QtWidgets import QAbstractButton
 assert not hasattr(w, "btn_autofill")
@@ -315,7 +314,7 @@ import shutil
 MAIN2 = os.path.join(TMP, "main2.mp4"); shutil.copy(MAIN, MAIN2)
 w.set_video_queue([MAIN, MAIN2]); app.processEvents()
 for _ in range(20): app.processEvents(); QTest.qWait(20)
-assert w.btn_clear_cur.isVisible() and "на всіх відео" in w.btn_clear_pls.text()
+assert w.act_clear_cur.isVisible() and w.act_clear_all.isVisible() and w.act_clear_all.text() == "Видалити на всіх відео (2)"
 mk = lambda s_, m_, cx_: Placement(profile_id=prof.id, start=s_, duration=1.5, mode=m_, cx=cx_, cy=0.3, scale=0.4, fade_in=0.2)
 w.project.placements = [mk(1.0, OVERLAY, 0.2), mk(4.0, OVERLAY, 0.7)]
 w._queue_placements[MAIN2] = [mk(2.0, OVERLAY, 0.4)]
@@ -323,7 +322,7 @@ w.refresh_all(); w._refresh_queue_ui()
 dump = lambda pls: [x.__dict__.copy() for x in pls]
 before_cur, before_2 = dump(w.project.placements), dump(w._queue_placements[MAIN2])
 asked = []; mp.ask_confirm = lambda *a_: (asked.append(a_[2]), True)[1]
-w.btn_clear_pls.click(); app.processEvents()
+w.act_clear_all.trigger(); app.processEvents()
 print("batch clear:", len(asked), w.statusBar().currentMessage().encode("unicode_escape")[:40])
 assert asked and "всіх 2 відео" in asked[0]
 assert w.project.placements == [] and w._queue_placements[MAIN2] == []
@@ -333,11 +332,11 @@ assert dump(w.project.placements) == before_cur and dump(w._queue_placements[MAI
 w.redo(); assert w.project.placements == [] and w._queue_placements[MAIN2] == [], "Ctrl+Y видаляє знову"
 w.undo(); assert dump(w.project.placements) == before_cur and dump(w._queue_placements[MAIN2]) == before_2
 # менша кнопка — лише поточне відео
-w.btn_clear_cur.click(); app.processEvents()
+w.act_clear_cur.trigger(); app.processEvents()
 assert w.project.placements == [] and dump(w._queue_placements[MAIN2]) == before_2
 w.undo(); assert dump(w.project.placements) == before_cur
 # undo після переходу на інше відео пачки теж повертає правильні таймлайни
-w.btn_clear_pls.click(); app.processEvents(); w.step_queue(1); app.processEvents()
+w.act_clear_all.trigger(); app.processEvents(); w.step_queue(1); app.processEvents()
 assert w.orig_video == MAIN2 and w.project.placements == []
 w.undo(); app.processEvents()
 assert dump(w.project.placements) == before_2 and dump(w._queue_placements[MAIN]) == before_cur
@@ -358,7 +357,7 @@ assert dump(w.project.placements) == v1_before, "повернулись на в�
 w.redo(); assert dump(w.project.placements) == v1_after; w.undo()
 # масове видалення з відео 1, Ctrl+Z з відео 2 — повертає обидва; на відео 1 запис зникає
 v1_full, v2_full = dump(w.project.placements), dump(w._queue_placements.get(MAIN2, []))
-w.btn_clear_pls.click(); app.processEvents()
+w.act_clear_all.trigger(); app.processEvents()
 w.step_queue(1); app.processEvents(); assert w.project.placements == []
 w.undo(); app.processEvents()
 assert dump(w.project.placements) == v2_full and dump(w._queue_placements[MAIN]) == v1_full, "один Ctrl+Z з будь-якого відео"
@@ -366,7 +365,7 @@ w.step_queue(-1); app.processEvents()
 assert dump(w.project.placements) == v1_full and not any(e[2] is not None for e in w._undo_stack), "запис масового видалення не дублюється"
 print("[OK] per-video undo history in a batch; bulk delete undoable from any video")
 # --- очищені відео експортуються без плашок; після кнопки «Експорт» — попередження зі списком
-w.btn_clear_pls.click(); app.processEvents()
+w.act_clear_all.trigger(); app.processEvents()
 assert w.cleared_videos([MAIN, MAIN2]) == {MAIN, MAIN2}
 labels = [w.queue_list.item(i).text() for i in range(w.queue_list.count())]
 print("queue labels", [x.encode("unicode_escape") for x in labels]); assert all("без плашок" in x for x in labels)
@@ -413,6 +412,6 @@ assert w.orig_video not in w._queue_cleared
 print("[OK] cleared videos export without banners; warning dialog lists them; cancel aborts")
 # одне відео: лише велика кнопка, як раніше
 w.clear_queue(); w._refresh_queue_ui(); app.processEvents()
-assert not w.btn_clear_cur.isVisible() and w.btn_clear_pls.text() == "Видалити всі плашки на відео"
+assert w.act_clear_cur.isVisible() and not w.act_clear_all.isVisible()
 print("[OK] batch: delete banners on all videos / this video, one Ctrl+Z restores every timeline")
 os._exit(0)

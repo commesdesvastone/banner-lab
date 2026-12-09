@@ -1,9 +1,9 @@
 """Спільне для модулів головного вікна: константи, дрібні хелпери, віджети."""
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, QMimeData, QPoint, QPointF, QRectF
-from PySide6.QtGui import QColor, QPen, QPainter, QValidator, QDrag
+from PySide6.QtGui import QColor, QFont, QPen, QPainter, QValidator, QDrag
 from PySide6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox,
-                               QLabel, QSizePolicy)
+                               QLabel, QSizePolicy, QStyle, QStyledItemDelegate)
 
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv"}
@@ -166,6 +166,49 @@ class ProfileListWidget(QListWidget):
 
 
 
+QUEUE_ICON = (18, 32)        # мініатюра в рядку черги
+QUEUE_ROW_H = 40
+
+
+class _QueueDelegate(QStyledItemDelegate):
+    """Рядок черги в один рядок: мініатюра, назва (скорочена посередині), справа дрібно й сіро — «N плашок».
+    Текст елемента лишається «назва, новий рядок, підпис» (його читають тести й скрінрідер)."""
+    def sizeHint(self, opt, idx):
+        sz = super().sizeHint(opt, idx); sz.setHeight(QUEUE_ROW_H); return sz
+
+    def paint(self, g, opt, idx):
+        name, _, sub = (idx.data(Qt.ItemDataRole.DisplayRole) or "").partition("\n")
+        r = opt.rect.adjusted(2, 1, -2, -1)
+        sel = bool(opt.state & QStyle.StateFlag.State_Selected)
+        hover = bool(opt.state & QStyle.StateFlag.State_MouseOver)
+        g.save(); g.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if sel or hover:
+            g.setPen(QPen(QColor("#3a2f45"), 1) if sel else Qt.PenStyle.NoPen)
+            g.setBrush(QColor("#1d1a26" if sel else "#17151e")); g.drawRoundedRect(QRectF(r), 7, 7)
+        x = r.left() + 6
+        ico = idx.data(Qt.ItemDataRole.DecorationRole)
+        if ico is not None:
+            w, h = QUEUE_ICON
+            ico.paint(g, x, r.top() + (r.height() - h) // 2, w, h)
+            x += w + 8
+        base = opt.widget.font() if opt.widget is not None else opt.font   # шрифт зі стилю списку
+        g.setFont(base); fm = g.fontMetrics()
+        right = r.right() - 8
+        if sub and not hover:                    # під курсором там × (QueueListWidget.paintEvent)
+            f = QFont(base); f.setPointSizeF(max(7.0, base.pointSizeF() - 1.5)); g.setFont(f)
+            sw = g.fontMetrics().horizontalAdvance(sub)
+            g.setPen(QColor("#6f6a7d")); g.drawText(QRectF(right - sw, r.top(), sw, r.height()),
+                                                    int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), sub)
+            right -= sw + 8
+            g.setFont(base)
+        elif hover:
+            right -= QueueListWidget.X_SIZE + 10
+        g.setPen(QColor("#ffffff" if sel else "#d6d3e0"))
+        g.drawText(QRectF(x, r.top(), max(0, right - x), r.height()), int(Qt.AlignmentFlag.AlignVCenter),
+                   fm.elidedText(name, Qt.TextElideMode.ElideMiddle, max(0, int(right - x))))
+        g.restore()
+
+
 class QueueListWidget(QListWidget):
     """Черга відео: × на рядку під курсором прибирає відео з черги (remove_requested(row)).
     Клік по решті рядка — як і раніше, перехід до відео."""
@@ -176,6 +219,7 @@ class QueueListWidget(QListWidget):
         super().__init__()
         self.setMouseTracking(True)
         self._hover = -1
+        self.setItemDelegate(_QueueDelegate(self))
 
     def x_rect(self, row: int) -> QRectF:
         it = self.item(row)

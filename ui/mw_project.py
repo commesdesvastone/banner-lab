@@ -179,13 +179,6 @@ class ProjectMixin:
             return self.project.placements if f == self.orig_video else self._queue_placements.get(f)
         return {f for f in files if f in self._queue_cleared and not pls_of(f)}
 
-    def on_clear_pls_clicked(self):
-        """Велика кнопка: у пачці — усі відео, інакше — поточне."""
-        if len(self._video_queue) > 1:
-            self.clear_placements_all_videos()
-        else:
-            self.clear_all_placements()
-
     def clear_placements_all_videos(self, confirm: bool = True):
         snap, _ = self._queue_snapshot()
         counts = {k: len(v) for k, v in snap.items() if v and k in self._video_queue}
