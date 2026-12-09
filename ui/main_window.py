@@ -239,11 +239,11 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         if hasattr(self, "timeline"):
             self.timeline.update()                   # заборонена зона хвоста на таймлайні
 
-    def tools_col_set(self, visible: bool):
-        """Кнопки Safe-zone / Fit / На весь екран / Закрити біля кадру — лише на весь екран; інакше вони в меню «•••»."""
-        for b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v, self.btn_fullscreen):
-            b.setVisible(visible)
-        self.btn_more.setVisible(not visible)
+    def tools_col_set(self, fullscreen: bool):
+        """Safe-zone і «На весь екран» видно завжди; × (закрити відео) — лише у звичайному вікні."""
+        for b in (self.btn_safe_zone, self.btn_fullscreen):
+            b.setVisible(True)
+        self.btn_clear_v.setVisible(not fullscreen)
 
     def set_preview_fullscreen(self, on: bool):
         """Прев'ю на весь екран. Це НЕ окреме вікно: ховаємо панелі навколо того самого QGraphicsView,

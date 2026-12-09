@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, Q
 from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
-from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_fullscreen
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_fullscreen, ico_chevron
+CTRL_DIM = 0.6                              # рядок керування, поки миша не над прев'ю
 LEFT_W, RAIL_W, RAIL_ICON = 190, 56, 40   # ліва колонка: повна / згорнута смужка, мініатюра плашки
 from .common import autohide_scrollbar, spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON, GHOST
 
@@ -152,8 +153,8 @@ class BuildMixin:
         self.btn_seg_banners.setChecked(True)
         seg_row = QHBoxLayout(); seg_row.setContentsMargins(0, 0, 0, 0); seg_row.setSpacing(4)
         seg_row.addWidget(seg, 1)
-        self.btn_left_collapse = QToolButton(); self.btn_left_collapse.setObjectName("rail_btn"); self.btn_left_collapse.setText("‹")
-        self.btn_left_collapse.setToolTip("Згорнути колонку (Ctrl+B)"); self.btn_left_collapse.setAccessibleName("Згорнути колонку")
+        self.btn_left_collapse = QToolButton(); self.btn_left_collapse.setObjectName("rail_btn"); self.btn_left_collapse.setIcon(ico_chevron(True))
+        self.btn_left_collapse.setIconSize(QSize(16, 16)); self.btn_left_collapse.setToolTip("Згорнути панель (Ctrl+B)"); self.btn_left_collapse.setAccessibleName("Згорнути колонку")
         self.btn_left_collapse.setFixedSize(24, 30); self.btn_left_collapse.clicked.connect(lambda: self.set_left_collapsed(True))
         seg_row.addWidget(self.btn_left_collapse)
         lv.addLayout(seg_row)
@@ -207,8 +208,8 @@ class BuildMixin:
 
         # Згорнута колонка (Ctrl+B): вузька смужка з мініатюрами плашок, «+» і лічильником відео
         self.left_rail = QWidget(); rv = QVBoxLayout(self.left_rail); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(6)
-        self.btn_left_expand = QToolButton(); self.btn_left_expand.setObjectName("rail_btn"); self.btn_left_expand.setText("›")
-        self.btn_left_expand.setToolTip("Розгорнути колонку (Ctrl+B)"); self.btn_left_expand.setAccessibleName("Розгорнути колонку")
+        self.btn_left_expand = QToolButton(); self.btn_left_expand.setObjectName("rail_btn"); self.btn_left_expand.setIcon(ico_chevron(False))
+        self.btn_left_expand.setIconSize(QSize(16, 16)); self.btn_left_expand.setToolTip("Розгорнути панель (Ctrl+B)"); self.btn_left_expand.setAccessibleName("Розгорнути колонку")
         self.btn_left_expand.setFixedSize(RAIL_W - 8, 30); self.btn_left_expand.clicked.connect(lambda: self.set_left_collapsed(False))
         rv.addWidget(self.btn_left_expand, 0, Qt.AlignmentFlag.AlignHCenter)
         self.rail_list = QListWidget(); self.rail_list.setObjectName("rail")
@@ -248,8 +249,7 @@ class BuildMixin:
         self.btn_safe_zone = QPushButton("Safe"); self.btn_safe_zone.setCheckable(True)
         self.btn_safe_zone.setToolTip("Сітка безпечних зон TikTok / Reels (лише для прев'ю)")
         self.btn_safe_zone.toggled.connect(self.toggle_safe_zone)
-        self.btn_fit = QPushButton("Fit"); self.btn_fit.setToolTip("Вписати кадр у вікно")
-        self.btn_fit.clicked.connect(self._fit_preview)
+        # «Fit» прибрано: кадр і так завжди вписується у вікно (PreviewView.resizeEvent, вихід з повного екрана)
         self.btn_clear_v = QPushButton("✕"); self.btn_clear_v.setAccessibleName("Закрити відео")
         self.btn_clear_v.setToolTip("Закрити відео: у пачці — прибрати його з черги. "
                                     "Файл на диску не видаляється. Ctrl+Z — повернути")
@@ -261,7 +261,7 @@ class BuildMixin:
         self.btn_fullscreen.toggled.connect(self.set_preview_fullscreen)
         QShortcut(QKeySequence(Qt.Key.Key_F), self, activated=self.btn_fullscreen.toggle)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._on_escape)
-        for _b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v, self.btn_fullscreen):
+        for _b in (self.btn_safe_zone, self.btn_clear_v, self.btn_fullscreen):
             _b.setObjectName("tool"); _b.setFixedHeight(28)
             _b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             _b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -297,33 +297,21 @@ class BuildMixin:
         self.ed_time = QLineEdit("00:00.00"); self.ed_time.setObjectName("time"); self.ed_time.setFixedWidth(78)
         self.ed_time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.ed_time.returnPressed.connect(self.goto_time)
-        self.lbl_total = QLabel("/ 00:00.00"); self.lbl_total.setObjectName("dim"); self.lbl_total.setMinimumWidth(74)
+        self.lbl_total = QLabel("/ 00:00.00"); self.lbl_total.setObjectName("time_total"); self.lbl_total.setMinimumWidth(74)
         QShortcut(QKeySequence("Ctrl+G"), self, activated=lambda: (self.ed_time.setFocus(), self.ed_time.selectAll()))
         self.vol = QSlider(Qt.Orientation.Horizontal, self._hidden); self.vol.setRange(0, 100); self.vol.setValue(80)
         self.vol.valueChanged.connect(lambda v: self.main_audio.setVolume(v / 100)); self.main_audio.setVolume(.8)
         self.btn_prev_pl = QPushButton("|◀", self._hidden); self.btn_next_pl = QPushButton("▶|", self._hidden)
         self.btn_prev_pl.clicked.connect(lambda: self.jump_placement(-1)); self.btn_next_pl.clicked.connect(lambda: self.jump_placement(1))
-        self.btn_more = QPushButton("•••"); self.btn_more.setObjectName("tool"); self.btn_more.setFixedSize(36, 28)
-        self.btn_more.setAccessibleName("Інструменти прев'ю"); self.btn_more.setToolTip("Safe-zone, Fit, на весь екран, закрити відео")
-        self.btn_more.setStyleSheet("QPushButton::menu-indicator { image:none; width:0; } QPushButton { padding:0; }")
-        more = QMenu(self.btn_more)
-        self.act_safe = more.addAction("Safe-zone"); self.act_safe.setCheckable(True)
-        self.act_safe.toggled.connect(self.btn_safe_zone.setChecked)
-        self.btn_safe_zone.toggled.connect(lambda on: (self.act_safe.blockSignals(True), self.act_safe.setChecked(on),
-                                                       self.act_safe.blockSignals(False)))
-        more.addAction("Вписати кадр (Fit)", self._fit_preview)
-        more.addAction("На весь екран  (F)", lambda: self.btn_fullscreen.setChecked(True))
-        more.addSeparator()
-        self.act_close_video = more.addAction("Закрити відео", self.clear_video)
-        more.aboutToShow.connect(lambda: self.act_close_video.setEnabled(bool(self.info)))
-        self.btn_more.setMenu(more)
+        # Safe / на весь екран / × (закрити відео) — завжди видно праворуч у рядку керування (без меню «•••»)
         tr.addStretch(1); tr.addWidget(self.btn_play); tr.addWidget(self.ed_time); tr.addWidget(self.lbl_total)
         tr.addStretch(1)
-        for _b in (self.btn_safe_zone, self.btn_fit, self.btn_fullscreen, self.btn_clear_v):
-            tr.addWidget(_b)
-        tr.addWidget(self.btn_more)
+        tools = QHBoxLayout(); tools.setSpacing(4)
+        for _b in (self.btn_safe_zone, self.btn_fullscreen, self.btn_clear_v):
+            tools.addWidget(_b)
+        tr.addLayout(tools)
         pf_lay.addWidget(self.ctrl_row)
-        self._ctrl_fx = QGraphicsOpacityEffect(self.ctrl_row); self._ctrl_fx.setOpacity(0.25)
+        self._ctrl_fx = QGraphicsOpacityEffect(self.ctrl_row); self._ctrl_fx.setOpacity(CTRL_DIM)
         self.ctrl_row.setGraphicsEffect(self._ctrl_fx)
         self._hover_filter = _HoverDim(self)
         self.center_w.installEventFilter(self._hover_filter)
@@ -435,10 +423,10 @@ class BuildMixin:
         (self.btn_seg_videos if i else self.btn_seg_banners).setChecked(True)
 
     def set_controls_dim(self, dim: bool):
-        """Рядок керування під кадром: ≈25 % прозорості, поки миша не над прев'ю (на весь екран — завжди видно)."""
+        """Рядок керування під кадром: ≈60 % непрозорості, поки миша не над прев'ю (на весь екран — завжди видно)."""
         if getattr(self, "_preview_fs", False):
             dim = False
-        self._ctrl_fx.setOpacity(0.25 if dim else 1.0)
+        self._ctrl_fx.setOpacity(CTRL_DIM if dim else 1.0)
 
     def build_inspector(self):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(10)

@@ -136,8 +136,10 @@ def _frame_rect_global():
 def _btn_rect_global():
     b = w.btn_fullscreen; return QRect(b.mapToGlobal(QPoint(0, 0)), b.size())
 w.btn_safe_zone.setChecked(True)
-assert not w.btn_fullscreen.isVisible() and w.btn_more.isVisible(), "звичайний режим: «На весь екран» — у меню •••"
-assert any("На весь екран" in a.text() for a in w.btn_more.menu().actions())
+for b in (w.btn_safe_zone, w.btn_fullscreen, w.btn_clear_v):    # звичайне вікно: усе видно, без «•••»
+    assert b.isVisible(), b.toolTip()
+assert not hasattr(w, "btn_more") and not hasattr(w, "btn_fit") and w.btn_left_collapse.icon().isNull() is False
+w.set_controls_dim(True); assert abs(w._ctrl_fx.opacity() - 0.6) < 1e-6, "поза прев'ю — 60 %, читається"
 for fs in (True,):
     w.btn_fullscreen.setChecked(fs); app.processEvents(); QTest.qWait(120); w._fit_preview(); app.processEvents()
     assert w.btn_fullscreen.isVisible(), ("кнопка видима", fs)

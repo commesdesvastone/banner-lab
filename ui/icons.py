@@ -133,3 +133,13 @@ def ico_fullscreen(exit_: bool = False, color: str = "#b9b4c6") -> QIcon:
         p.drawLine(QPointF(7, 25), QPointF(14, 18)); p.drawPolyline([QPointF(8, 18), QPointF(14, 18), QPointF(14, 24)])
     p.end()
     return QIcon(pm)
+
+
+def ico_chevron(left: bool = True, color: str = "#b9b4c6") -> QIcon:
+    """Шеврон «<» / «>» (згорнути / розгорнути ліву колонку) — малюнок, а не символ шрифту."""
+    pm, p = _canvas(32)
+    p.setPen(QPen(QColor(color), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    xs = (19, 12) if left else (13, 20)
+    p.drawPolyline([QPointF(xs[0], 9), QPointF(xs[1], 16), QPointF(xs[0], 23)])
+    p.end()
+    return QIcon(pm)
