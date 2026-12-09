@@ -221,6 +221,8 @@ assert "немає місця" in w.statusBar().currentMessage()
 prof.auto_replace = True
 # подвійний клік по картці — те саме
 w.project.placements = []; w.refresh_all()
+# картку беремо заново: мініатюра, що догрузилась у фоні, перебудовує список (старий item уже видалено)
+card = next(plw.item(i) for i in range(plw.count()) if plw.item(i).data(Qt.ItemDataRole.UserRole) == prof.id)
 plw.itemDoubleClicked.emit(card); app.processEvents()
 assert nodid(w.project.placements) == dropped, "подвійний клік = перетягування"
 # коротке відео: Pause нікуди не вміщається — відмова з повідомленням
