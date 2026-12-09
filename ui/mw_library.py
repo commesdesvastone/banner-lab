@@ -15,6 +15,7 @@ from .dialogs import BannerEditorDialog, show_notice, ask_confirm
 from .icons import ico_trash, ico_trim, ico_film
 ADD_TILE = "__add_tile__"
 from .common import VIDEO_FILTER
+LIB_ICON = (152, 86)       # як у ui/mw_build.py: картка плашки в лівій колонці
 
 
 class LibraryMixin:
@@ -55,7 +56,7 @@ class LibraryMixin:
     def _profile_icon(self, p):
         src = p.path
         kp = (p.key_color, p.intensity, p.shadows) if p.key_enabled else None
-        return self._thumb_icon(("prof", src, kp), src, kp)
+        return self._thumb_icon(("prof", src, kp), src, kp, size=LIB_ICON)
 
     def _on_thumb_ready(self, key, path):
         self._thumb_pending.discard(key)
@@ -86,11 +87,13 @@ class LibraryMixin:
         self.c_prof.blockSignals(True); self.c_prof.clear()
         for p in self.library.profiles.values(): self.c_prof.addItem(p.name, p.id)
         self.c_prof.blockSignals(False)
+        if hasattr(self, "empty_drop_lbl") and self.empty_drop_lbl.isVisible():
+            self.empty_drop_lbl.refresh_cards()
 
     @staticmethod
     def _add_tile_icon():
         """Іконка плитки «Нова плашка»: пунктирна рамка з «+» (як у макеті)."""
-        W, H = 96, 64
+        W, H = LIB_ICON
         pm = QPixmap(W, H); pm.fill(Qt.GlobalColor.transparent)
         g = QPainter(pm); g.setRenderHint(QPainter.RenderHint.Antialiasing)
         pen = QPen(QColor("#3a3545"), 1.4, Qt.PenStyle.DashLine); pen.setDashPattern([4, 3])
@@ -111,6 +114,7 @@ class LibraryMixin:
         m = QMenu(self)
         a_add = m.addAction("Додати на відео")
         a_ed = m.addAction(ico_trim(), "Обрізка та швидкість…")
+        a_nd = m.addAction("Налаштування нових появ…")
         m.addSeparator()
         a_ren = m.addAction("Перейменувати")
         a_dup = m.addAction("Дублювати")
@@ -118,6 +122,7 @@ class LibraryMixin:
         act = m.exec(self.profile_list.mapToGlobal(pos))
         if act == a_add: self.add_placement()
         elif act == a_ed: self.open_banner_editor()
+        elif act == a_nd: self.open_new_defaults()
         elif act == a_ren: self.rename_profile()
         elif act == a_dup: self.duplicate_profile()
         elif act == a_del: self.delete_profile()

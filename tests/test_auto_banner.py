@@ -63,10 +63,12 @@ assert w.add_placement_at(p.id); wait()
 assert w._ui_state.get("last_applied_profile_id") == p.id
 
 # нова пачка: остання плашка на кожному відео, одним кроком Ctrl+Z
+msgs = []
+w.statusBar().messageChanged.connect(msgs.append)
 w.set_video_queue([A, B, C]); wait()
 wait_until(lambda: not w._auto_banner_busy)
 assert all(pls_of(v) for v in (A, B, C)), {v: len(pls_of(v)) for v in (A, B, C)}
-assert "додано на 3 відео" in w.statusBar().currentMessage(), w.statusBar().currentMessage()
+assert any("додано на 3 відео" in m for m in msgs), msgs
 assert all(x.profile_id == p.id for v in (A, B, C) for x in pls_of(v))
 w.undo(); wait()
 assert all(not pls_of(v) for v in (A, B, C)), "один Ctrl+Z прибирає автоплашку з усіх відео"
@@ -107,7 +109,7 @@ wait_until(lambda: not w._quick_export.running(), 180); wait(20)
 files = sorted(f for f in os.listdir(out) if f.endswith(".mp4"))
 assert len(files) == 3, files
 assert any(t.startswith("Експорт ") and "/3" in t for t in seen), seen[:5]
-assert not w.btn_export.is_busy() and "3 відео" in w.btn_export.text()
+assert not w.btn_export.is_busy() and "3 відео" in w.lbl_head.text()
 assert w.statusBar().currentMessage().startswith("Готово: 3 відео"), w.statusBar().currentMessage()
 assert w.btn_open_out.isVisibleTo(w)
 print("[OK] one-click export: 3 videos to the last folder, progress in the button")

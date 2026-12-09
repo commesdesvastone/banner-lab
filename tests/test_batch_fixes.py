@@ -124,10 +124,10 @@ print("[OK] batch fill per video duration (one undo); switching videos never car
 # --- прибрати відео з черги: ×, меню, Delete; Ctrl+Z повертає на те саме місце з плашками
 w.set_video_queue([A, B, C]); wait(); w.fill_profile_full(p); wait()
 saved = {v: [x.start for x in pls_of(v)] for v in (A, B, C)}
-assert "3 відео" in w.btn_export.text()
+assert "3 відео" in w.lbl_head.text()          # «Тихий режим»: кількість — у шапці
 w.remove_from_queue(1); wait()                                  # не поточне
 assert w._video_queue == [A, C] and w.orig_video == A and w._queue_idx == 0 and B not in w._queue_placements
-assert "2 відео" in w.btn_export.text() and w.queue_list.count() == 2
+assert "2 відео" in w.lbl_head.text() and w.queue_list.count() == 2
 w.undo(); wait()
 assert w._video_queue == [A, B, C] and w.orig_video == A and [x.start for x in pls_of(B)] == saved[B]
 w.step_queue(1); wait(); assert w.orig_video == B
@@ -150,7 +150,7 @@ assert w._video_queue in ([B], []) and w.orig_video == B, (w._video_queue, w.ori
 # останнє відео → порожній стан; Ctrl+Z повертає
 w.remove_from_queue(0); wait()
 assert w.orig_video == "" and w.info is None and w.project.placements == [] and w.queue_list.count() == 0
-assert "MP4" in w.btn_export.text()
+assert "BANNER LAB" in w.lbl_head.text()
 w.undo(); wait()
 assert w.orig_video == B and [x.start for x in w.project.placements] == saved[B]
 # кнопка «Закрити відео» в одиночному режимі — те саме, з Ctrl+Z

@@ -28,6 +28,8 @@ class TimelineWidget(QWidget):
     copyRequested = Signal(str)
     pasteRequested = Signal()
     clearAllRequested = Signal()
+    selectAllRequested = Signal()          # ПКМ → «Вибрати всі»
+    clearAllVideosRequested = Signal()     # ПКМ → «Видалити на всіх відео» (пачка)
     undoSnapshotRequested = Signal()       # перед перетягуванням появи — знімок для Ctrl+Z
     multiSelectRequested = Signal(list, object)   # ids, головна: Ctrl/Shift+клік, рамка
     hintRequested = Signal(str)            # пояснення в рядку стану (напр. чому перетягування скасовано)
@@ -43,13 +45,13 @@ class TimelineWidget(QWidget):
         self._band = None            # рамка вибору: dict(p0, p1, base, active)
         self._apply_metrics()
         self.setMouseTracking(True)
-        self.setMinimumHeight(self.lane_y + 2 * (self.lane_h + self.gap) + 8)
 
     def _apply_metrics(self):
         if self._compact:
-            self.ruler, self.video_y, self.video_h, self.lane_y, self.lane_h, self.gap = 18, 22, 22, 48, 20, 3
+            self.ruler, self.video_y, self.video_h, self.lane_y, self.lane_h, self.gap = 16, 18, 20, 42, 18, 3
         else:
             self.ruler, self.video_y, self.video_h, self.lane_y, self.lane_h, self.gap = 22, 26, 28, 60, 26, 4
+        self.setMinimumHeight(self.lane_y + 2 * (self.lane_h + self.gap) + 8)
 
     def set_compact(self, on: bool):
         if self._compact == on:
@@ -250,8 +252,12 @@ class TimelineWidget(QWidget):
                 a1 = m.addAction("Дублювати")
                 a2 = m.addAction("Видалити цю появу  (Delete)")
                 m.addSeparator()
+                a_sel = m.addAction("Вибрати всі  (Ctrl+A)")
                 a_all = m.addAction("Видалити всі плашки на цьому відео")
+                a_vids = m.addAction(f"Видалити на всіх відео ({self.ctx.queue_len})") if self.ctx.queue_len > 1 else None
                 act = m.exec(e.globalPosition().toPoint())
+                if act is not None and act == a_sel: self.selectAllRequested.emit()
+                if act is not None and act == a_vids: self.clearAllVideosRequested.emit()
                 if act == ac: self.copyRequested.emit(p.id)
                 elif act == a1: self.duplicateRequested.emit(p.id)
                 elif act == a2: self.deleteRequested.emit(p.id)
@@ -264,9 +270,15 @@ class TimelineWidget(QWidget):
                 m = QMenu(self)
                 ap = m.addAction("Вставити плашку сюди (Ctrl+V)")
                 ap.setEnabled(self.ctx.has_clipboard())
+                a_sel = m.addAction("Вибрати всі  (Ctrl+A)")
+                a_sel.setEnabled(bool(self.ctx.project.placements))
+                m.addSeparator()
                 a_all = m.addAction("Видалити всі плашки на цьому відео")
                 a_all.setEnabled(bool(self.ctx.project.placements))
+                a_vids = m.addAction(f"Видалити на всіх відео ({self.ctx.queue_len})") if self.ctx.queue_len > 1 else None
                 act = m.exec(e.globalPosition().toPoint())
+                if act is not None and act == a_sel: self.selectAllRequested.emit()
+                if act is not None and act == a_vids: self.clearAllVideosRequested.emit()
                 if act == ap:
                     t = self._scrub_snap(self.t_of(pos.x()), e.modifiers())
                     self.seekRequested.emit(t)

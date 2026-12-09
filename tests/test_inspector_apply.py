@@ -54,10 +54,13 @@ assert k >= 4 and m > k
 for name in ("c_scope", "s_x", "s_y", "s_scale", "_pos_cells"):
     assert not hasattr(w, name), name
 
-# нічого не вибрано — «Поява» показує налаштування профілю для нових плашок, поля появи сховано
+# нічого не вибрано — інспектор схований; ПКМ по картці → «Налаштування нових появ…» показує налаштування профілю
 w.select_placement(None); wait()
+assert not w.right_card.isVisible(), "без вибору інспектор схований"
+w.open_new_defaults(); wait()
+assert w.right_card.isVisible() and w.insp_stack.currentIndex() == 1
 assert w.lbl_param_info.text() == f"Налаштування для нових плашок · {w.cur_profile().name}", w.lbl_param_info.text()
-assert not w.apply_card.isVisible() and not w.b_center.isVisible(), (w.apply_card.isVisible(), w.b_center.isVisible())
+assert not w.apply_card.isVisibleTo(w.insp_simple) and not w.b_center.isVisibleTo(w.insp_full), (w.apply_card.isVisibleTo(w.insp_simple), w.b_center.isVisibleTo(w.insp_full))
 assert w.g_newdef.isVisible() and not w.lbl_insp_empty.isVisible()
 _cp = w.cur_profile()
 assert abs(w.s_nd_start.value() - _cp.auto_start) < 1e-6 and abs(w.s_nd_gap_min.value() - _cp.auto_gap_min) < 1e-6
@@ -73,7 +76,7 @@ _cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max = _old; w.refresh_inspector()
 w.select_placement(pls[1].id); wait()
 assert w.lbl_param_info.text() == f"{p.name} · поява 2 з {k}", w.lbl_param_info.text()
 assert "a.mp4" in w.lbl_sel_sub.text() and "–" in w.lbl_sel_sub.text()
-assert not w.apply_card.isVisible() and w.b_center.isVisible() and w.b_reset_pos.isVisible(), "без змін картки немає"
+assert not w.apply_card.isVisibleTo(w.insp_simple) and w.b_center.isVisibleTo(w.insp_full) and w.b_reset_pos.isVisibleTo(w.insp_full), "без змін картки немає"
 assert w.b_apply_all.text() == f"Застосувати до всіх {m} появ «{p.name}»", w.b_apply_all.text()
 assert w.b_apply_video.text() == f"Лише на цьому відео ({k})"
 assert not w.b_revert.isEnabled()
@@ -81,9 +84,9 @@ assert not w.b_revert.isEnabled()
 # зміни — лише ця поява; «Скасувати зміни» повертає стан на момент вибору
 w.on_item_moved(pls[1].id, 0.2, 0.3); w.on_item_scaled(pls[1].id, 0.6); w.s_dur.setValue(2.0); wait()
 assert pls[1].cx == 0.2 and pls[0].cx is None and pls[1].duration == 2.0
-assert w.b_revert.isEnabled() and w.apply_card.isVisible(), "є зміни — картка «Застосувати до всіх» з'являється"
+assert w.b_revert.isEnabled() and w.apply_card.isVisibleTo(w.insp_simple), "є зміни — картка «Застосувати до всіх» з'являється"
 w.revert_selection_changes(); wait()
-assert not w.apply_card.isVisible(), "після «Скасувати зміни» картка ховається"
+assert not w.apply_card.isVisibleTo(w.insp_simple), "після «Скасувати зміни» картка ховається"
 q1 = w.placement_by_id(pls[1].id)
 assert q1.cx is None and q1.scale is None and q1.duration == 3.0, (q1.cx, q1.scale, q1.duration)
 w.undo(); wait()                                       # один Ctrl+Z — знову змінена

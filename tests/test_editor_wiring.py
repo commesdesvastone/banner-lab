@@ -136,7 +136,9 @@ def _frame_rect_global():
 def _btn_rect_global():
     b = w.btn_fullscreen; return QRect(b.mapToGlobal(QPoint(0, 0)), b.size())
 w.btn_safe_zone.setChecked(True)
-for fs in (False, True):
+assert not w.btn_fullscreen.isVisible() and w.btn_more.isVisible(), "звичайний режим: «На весь екран» — у меню •••"
+assert any("На весь екран" in a.text() for a in w.btn_more.menu().actions())
+for fs in (True,):
     w.btn_fullscreen.setChecked(fs); app.processEvents(); QTest.qWait(120); w._fit_preview(); app.processEvents()
     assert w.btn_fullscreen.isVisible(), ("кнопка видима", fs)
     assert w.btn_fullscreen.parent() is not w.view and not w.view.isAncestorOf(w.btn_fullscreen)

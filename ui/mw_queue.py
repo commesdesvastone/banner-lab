@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog)
 
-from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME, QUEUE_ICON, QUEUE_ROW_H
+from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME, QUEUE_ICON
 
 
 class QueueMixin:
@@ -178,15 +178,17 @@ class QueueMixin:
         has_q = len(self._video_queue) > 1
         items = list(self._video_queue) if has_q else ([self.orig_video] if self.orig_video else [])
         cur = self._queue_idx if has_q else 0
-        self.queue_bar.setVisible(False)          # стара смуга черги замінена списком зліва
-        vis = bool(items)
-        self.lbl_queue_h.setVisible(vis); self.queue_list.setVisible(vis); self.btn_q_add.setVisible(vis)
+        self.queue_bar.setVisible(False)          # стара смуга черги замінена списком «Відео» зліва
         n = len(self._video_queue)
-        self.btn_export.setText(f"Експорт · {n} відео" if has_q else "Експорт MP4")
-        self.queue_list.blockSignals(True); self.queue_list.clear()
-        if not vis:
-            self.queue_list.blockSignals(False); return
+        self.btn_seg_videos.setText(f"Відео · {len(items)}" if items else "Відео")
         self.lbl_queue_h.setText(f"ЧЕРГА ВІДЕО · {len(items)}")
+        self.btn_export.setText("Експорт")
+        self.btn_export.setToolTip(f"Експортувати {len(items)} відео в останню папку (Ctrl+E)" if items else "")
+        prev_n = getattr(self, "_queue_seen", 0)
+        if has_q and n > prev_n:
+            self.show_left_page(1)                 # кинули пачку — видно список відео
+        self._queue_seen = n
+        self.queue_list.blockSignals(True); self.queue_list.clear()
         for i, path in enumerate(items):
             pls = self.project.placements if i == cur else self._queue_placements.get(path)
             # «авто» — лише якщо експорт справді сам розставить плашки (не очищене відео і є профіль)
@@ -198,13 +200,14 @@ class QueueMixin:
                 sub += " · завантаження…"
             it = QListWidgetItem(ico, f"{os.path.basename(path)}\n{sub}")
             it.setToolTip(path); self.queue_list.addItem(it)
-        self.queue_list.setCurrentRow(cur)
-        self.queue_list.setFixedHeight(min(236, 6 + QUEUE_ROW_H * len(items)))
+        if items:
+            self.queue_list.setCurrentRow(cur)
         self.queue_list.blockSignals(False)
         self.act_clear_all.setVisible(has_q)
         self.act_clear_all.setText(f"Видалити на всіх відео ({n})")
         self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
         self.btn_q_next.setEnabled(has_q and self._queue_idx < n - 1)
+        self._adapt_header()
 
     def _update_queue_icon(self, path: str):
         """Мініатюра одного відео готова: оновити лише його рядок, а не перебудовувати всю чергу."""

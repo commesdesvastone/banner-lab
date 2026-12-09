@@ -41,6 +41,11 @@ class EditorContext:
     def selected_ids(self) -> list:
         return list(getattr(self._win, "selected_ids", []) or [])
 
+    @property
+    def queue_len(self) -> int:
+        """Скільки відео в пачці (0/1 — одне відео)."""
+        return len(getattr(self._win, "_video_queue", []) or [])
+
     def has_clipboard(self) -> bool:
         return bool(getattr(self._win, "_clipboard_pl", None))
 

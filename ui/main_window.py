@@ -79,7 +79,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             ])
             p.end(); self.setWindowIcon(QIcon(pm))
         self.setMinimumSize(820, 560)
-        self.resize(1280, 840)
+        self.resize(1280, 800)
         self._normal_size = self.size()
         self._compact = False
         self._slider_scrubbing = False
@@ -174,6 +174,8 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self.btn_safe_zone.setChecked(True)
         tl_on = True                                   # редизайн: таймлайн завжди видимий
         self.btn_tl_toggle.setChecked(tl_on); self.toggle_timeline(tl_on)
+        self.tools_col_set(False)
+        self._adapt_header()
 
         from core.settings import load_settings, launch_compact
         self._settings = load_settings()
@@ -211,36 +213,16 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         save_ui_state(self._ui_state)
 
     def toggle_compact(self, on: bool):
+        """Компактний режим «Тихого режиму»: менше вікно, без лівої колонки (плашки й відео — у ☰ і перетягуванням)."""
         self._compact = on
         self.setProperty("compact", "true" if on else "false")
         self.style().unpolish(self); self.style().polish(self)
-        rc_lay = self.right_card.layout()
-
         if on:
             self._normal_size = self.size()
-            self.left_card.hide(); self.btn_exit_compact.show(); self.tools_col_set(False)
-            self.lbl_info.hide(); self.lbl_hint.hide()
-            for _w in (self.lbl_projname, self.lbl_saved): _w.hide()
-            self.btn_play.setFixedSize(34, 34); self.btn_play.setStyleSheet("border-radius:17px;"); self.vol.setFixedWidth(48)
-            self.right_panel.setParent(None)
-            self.left_panel.setParent(None)
-            self.compact_tabs.addTab(self.left_panel, "Профілі")
-            self.compact_tabs.addTab(self.right_panel, "Параметри")
-            self.compact_tabs.setCurrentIndex(0); self.left_panel.show(); self.right_panel.hide()
-            self.compact_tabs.show()
-            rc_lay.insertWidget(0, self.compact_tabs, 1)
+            self.left_card.hide()
             self.resize(900, 680)
         else:
-            self.compact_tabs.hide()
-            self.left_panel.setParent(None)
-            self.right_panel.setParent(None)
-            self.left_card.layout().addWidget(self.left_panel, 1)
-            rc_lay.insertWidget(0, self.right_panel, 1)
-            self.left_panel.show(); self.right_panel.show()
-            self.left_card.show(); self.btn_exit_compact.hide(); self.tools_col_set(True)
-            self.lbl_hint.show()
-            self._adapt_header()
-            self.btn_play.setFixedSize(38, 38); self.btn_play.setStyleSheet("border-radius:19px;"); self.vol.setFixedWidth(48)
+            self.left_card.setVisible(not getattr(self, "_preview_fs", False))
             if self._normal_size.width() > 900:
                 self.resize(self._normal_size)
         if hasattr(self, "act_compact"):
@@ -277,9 +259,10 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self.timeline.update()                   # заборонена зона хвоста на таймлайні
 
     def tools_col_set(self, visible: bool):
-        """Колонка Safe-zone / Fit / Прибрати біля прев'ю (у компактному режимі ховаємо — мало місця)."""
-        for b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v):
+        """Кнопки Safe-zone / Fit / На весь екран / Закрити біля кадру — лише на весь екран; інакше вони в меню «•••»."""
+        for b in (self.btn_safe_zone, self.btn_fit, self.btn_clear_v, self.btn_fullscreen):
             b.setVisible(visible)
+        self.btn_more.setVisible(not visible)
 
     def set_preview_fullscreen(self, on: bool):
         """Прев'ю на весь екран. Це НЕ окреме вікно: ховаємо панелі навколо того самого QGraphicsView,
@@ -288,13 +271,12 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             return
         self._preview_fs = on
         if on:
-            others = [self._nav_top.itemAt(i).widget() for i in range(self._nav_top.count())]
-            others += [self.queue_bar, self.left_card, self.right_card, self.tl_wrap, self.statusBar(), self.btn_clear_v]
+            others = [self._header, self.left_card, self.right_card, self.tl_wrap, self.statusBar()]
             self._fs_hidden = [w for w in others if w is not None and w.isVisible()]
             for w in self._fs_hidden:
                 w.hide()
-            for b in (self.btn_safe_zone, self.btn_fit):
-                b.show()
+            self.tools_col_set(True); self.btn_clear_v.hide()
+            self.set_controls_dim(False)
             self._fs_prev_state = self.windowState()
             self.phone_frame.setMaximumWidth(16777215)
             self.btn_fullscreen.setIcon(ico_fullscreen(True)); self.btn_fullscreen.setToolTip("Вийти з повного екрана (Esc / F)")
@@ -303,7 +285,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             for w in getattr(self, "_fs_hidden", []):
                 w.show()
             self._fs_hidden = []
-            self.tools_col_set(not self._compact)
+            self.tools_col_set(False)
+            self.sync_inspector_visible()
+            self.set_controls_dim(not self.center_w.underMouse())
             self.phone_frame.setMaximumWidth(680)
             self.btn_fullscreen.setIcon(ico_fullscreen(False)); self.btn_fullscreen.setToolTip("На весь екран (F)")
             prev = getattr(self, "_fs_prev_state", Qt.WindowState.WindowNoState)
@@ -315,6 +299,13 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self.btn_fullscreen.blockSignals(True); self.btn_fullscreen.setChecked(on); self.btn_fullscreen.blockSignals(False)
         QTimer.singleShot(60, self._fit_preview)
 
+    def _on_escape(self):
+        """Esc: вийти з повного екрана, інакше — закрити інспектор (зняти вибір)."""
+        if getattr(self, "_preview_fs", False):
+            self.btn_fullscreen.setChecked(False)
+        elif self.right_card.isVisible():
+            self.close_inspector()
+
     def _fit_preview(self):
         if not self.scene.sceneRect().isEmpty():
             self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -324,14 +315,16 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._adapt_header()
 
     def _adapt_header(self):
-        """Вузьке вікно: спершу ховаємо назву проєкту, потім підписи другорядних кнопок (лишаються іконки)."""
-        if not hasattr(self, "lbl_projname") or getattr(self, "_preview_fs", False):
-            return                                   # на весь екран шапка прихована
-        w = self.width()
-        full = not self._compact
-        self.lbl_projname.setVisible(full and w >= 1320)
-        self.lbl_saved.setVisible(full and w >= 1420)
-        self.btn_update.setText(getattr(self, "_upd_text", "Оновити") if w >= 1100 else "")
+        """Шапка: назва відкритого відео і «· N відео» сірим; вузьке вікно — без підпису кнопки оновлення."""
+        if not hasattr(self, "lbl_head") or getattr(self, "_preview_fs", False):
+            return
+        name = os.path.basename(self.orig_video) if getattr(self, "orig_video", "") else ""
+        n = len(self._video_queue)
+        from html import escape
+        grey = f"<span style='color:#6f6a7c;'> · {n} відео</span>" if n > 1 else ""
+        self.lbl_head.setText(f"{escape(name)}{grey}" if name else "<span style='color:#6f6a7c;'>BANNER LAB</span>")
+        self.lbl_head.setToolTip(self.orig_video or "")
+        self.btn_update.setText(getattr(self, "_upd_text", "Оновити") if self.width() >= 1100 else "")
 
     def showEvent(self, e):
         super().showEvent(e)

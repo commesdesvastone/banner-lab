@@ -235,6 +235,8 @@ class ProjectMixin:
     def update_title(self):
         n = os.path.basename(self.project_path) if self.project_path else "Новий проєкт"
         self.setWindowTitle(f"BANNER LAB — {n}{' *' if self.dirty else ''}")
+        if hasattr(self, "lbl_head"):
+            self._adapt_header()
         if hasattr(self, "lbl_projname"):
             self.lbl_projname.setText(n)
             import time as _t
@@ -410,7 +412,10 @@ class ProjectMixin:
 
         def run():
             t0 = _t.perf_counter()
-            out = {path: self.compute_fill(p, path, None, silence) for path in paths}
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as ex:      # паузи мовлення — по 2 FFmpeg одночасно
+                got = list(ex.map(lambda path: self.compute_fill(p, path, None, silence), paths))
+            out = dict(zip(paths, got, strict=True))
             _log.info("Автоплашка «%s»: %d відео за %.2f с", p.name, len(paths), _t.perf_counter() - t0)
             self._auto_sig.done.emit((token, p.id, out, cache))
         threading.Thread(target=run, name="auto-banner", daemon=True).start()

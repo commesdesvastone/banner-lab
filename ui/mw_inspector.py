@@ -213,10 +213,12 @@ class InspectorMixin:
             # поля конкретної появи показуємо лише коли її вибрано
             if hasattr(self, "_form_place"):
                 changed = bool(pl) and self._selection_changed(self._sel_for_edit())
-                for wd, on in ((self._times_w, bool(pl)), (self.k_audio, bool(pl)), (self.lbl_pos_hint, bool(pl)),
-                               (self._pos_row, bool(pl)), (self.b_edit_ban, bool(pl)), (self.apply_card, changed)):
+                for wd, on in ((self.k_audio, bool(pl)), (self.lbl_pos_hint, bool(pl)),
+                               (self._pos_row, bool(pl)), (self.b_edit_ban, bool(pl))):
                     try: self._form_place.setRowVisible(wd, on)
                     except Exception: wd.setVisible(on)
+                # проста сторінка інспектора: «так само всюди» — лише після змін
+                self._times_w.setVisible(bool(pl)); self.apply_card.setVisible(changed)
 
             self.g_place.setEnabled(bool(pl)); self.g_fx.setEnabled(bool(pl))
             if hasattr(self, "g_newdef"):            # нічого не вибрано: налаштування профілю для нових плашок
@@ -263,6 +265,8 @@ class InspectorMixin:
                     sl.setValue(val); sb.setValue(val); sl.setEnabled(prof.key_enabled); sb.setEnabled(prof.key_enabled)
                 self.b_pip.setEnabled(prof.key_enabled)
         finally: self._updating = False
+        if hasattr(self, "sync_inspector_visible"):
+            self.sync_inspector_visible()
 
     # --- заголовок і картка «так само всюди» ---
     def _profile_pls_here(self, prof_id: str) -> list:
