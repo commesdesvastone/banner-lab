@@ -1,15 +1,13 @@
 """Порожній стан у прев'ю, поки відео не завантажено («Тихий режим»): одна велика зона «Перетягни відео сюди»,
-під нею — рядок карток плашок (вибрана стане на кожне нове відео сама)."""
+під текстом — «Відкрити проєкт…» і останні проєкти. Плашку для нових відео вибирають у лівій колонці."""
 from __future__ import annotations
 import os
 from pathlib import Path
-from PySide6.QtCore import Qt, QPointF, QRectF, QSize, Signal
+from PySide6.QtCore import Qt, QPointF, QRectF, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton,
-                               QScrollArea, QFrame)
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy
 
 MAX_RECENT = 8
-CARD_ICON = (120, 68)
 
 
 def add_recent(ui_state: dict, path: str):
@@ -60,72 +58,49 @@ class _DropZone(QWidget):
 
 
 class StartPanel(QWidget):
-    """win — головне вікно (open_video_batch, open_project, new_profile, library, _profile_icon, _ui_state)."""
+    """win — головне вікно (open_video_batch, open_project, _ui_state). Суцільне тло: під ним не видно прев'ю."""
 
     def __init__(self, win, parent=None):
         super().__init__(parent)
         self.win = win
         self.setAcceptDrops(True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("StartPanel { background:transparent; }")
-        lay = QVBoxLayout(self); lay.setContentsMargins(8, 8, 8, 8); lay.setSpacing(14)
+        self.setStyleSheet("StartPanel { background:#0c0b10; }")
+        lay = QVBoxLayout(self); lay.setContentsMargins(8, 8, 8, 8); lay.setSpacing(0)
         self.zone = _DropZone(); self.zone.clicked.connect(win.open_video_batch)
         self.zone.setToolTip("MP4 · MOV · MKV · WEBM")
-        lay.addWidget(self.zone, 1)
+        self.zone.setMaximumHeight(460)
+        lay.addStretch(1); lay.addWidget(self.zone, 4); lay.addStretch(1)
 
-        self.lbl_cards = QLabel("Плашка для нових відео"); self.lbl_cards.setObjectName("dim")
-        lay.addWidget(self.lbl_cards)
-        self.cards_w = QWidget(); self.cards = QHBoxLayout(self.cards_w)
-        self.cards.setContentsMargins(0, 0, 0, 0); self.cards.setSpacing(10)
-        sc = QScrollArea(); sc.setWidget(self.cards_w); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.Shape.NoFrame)
-        sc.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        sc.setFixedHeight(CARD_ICON[1] + 50)
-        lay.addWidget(sc)
-
-        foot = QHBoxLayout(); foot.setSpacing(4)
-        self.recent_box = QHBoxLayout(); self.recent_box.setSpacing(2)
-        self.lbl_recent_h = QLabel("Останні:"); self.lbl_recent_h.setObjectName("dim")
-        b_proj = QPushButton("Відкрити проєкт…"); b_proj.setObjectName("link"); b_proj.clicked.connect(lambda: win.open_project())
-        foot.addWidget(self.lbl_recent_h); foot.addLayout(self.recent_box); foot.addStretch(1); foot.addWidget(b_proj)
-        lay.addLayout(foot)
+        # під текстом зони — дрібні сірі посилання: «Відкрити проєкт…» та останні проєкти
+        self.foot = QWidget(self.zone); self.foot.setObjectName("start_foot")
+        self.foot.setStyleSheet("QWidget#start_foot { background:transparent; } "
+                                "QPushButton#startlink { background:transparent; border:0; color:#6f6a7c; padding:2px 4px; "
+                                "font-size:12px; font-weight:400; } QPushButton#startlink:hover { color:#ffffff; } "
+                                "QLabel { color:#4d4858; font-size:12px; background:transparent; }")
+        foot = QHBoxLayout(self.foot); foot.setContentsMargins(0, 0, 0, 0); foot.setSpacing(2)
+        b_proj = QPushButton("Відкрити проєкт…"); b_proj.setObjectName("startlink")
+        b_proj.setCursor(Qt.CursorShape.PointingHandCursor); b_proj.clicked.connect(lambda: win.open_project())
+        foot.addWidget(b_proj)
+        self.lbl_recent_h = QLabel("·  останні:")
+        foot.addWidget(self.lbl_recent_h)
+        self.recent_box = QHBoxLayout(); self.recent_box.setSpacing(0)
+        foot.addLayout(self.recent_box)
+        self.zone.installEventFilter(self)
         self.refresh_recent()
 
-    # --- картки плашок ---
-    def selected_profile_id(self):
-        st = self.win._ui_state
-        pid = st.get("last_applied_profile_id") or self.win.current_profile_id
-        return pid if pid in self.win.library.profiles else None
+    def eventFilter(self, obj, ev):
+        if obj is self.zone and ev.type() == ev.Type.Resize:
+            self._place_foot()
+        return False
 
-    def refresh_cards(self):
-        while self.cards.count():
-            it = self.cards.takeAt(0)
-            if it.widget(): it.widget().deleteLater()
-        sel = self.selected_profile_id()
-        for p in self.win.library.profiles.values():
-            b = QToolButton(); b.setObjectName("card_btn"); b.setCheckable(True); b.setChecked(p.id == sel)
-            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            b.setIcon(self.win._profile_icon(p)); b.setIconSize(QSize(*CARD_ICON))
-            name = p.name if len(p.name) <= 16 else p.name[:15] + "…"
-            b.setText(name); b.setToolTip(f"{p.name}: стане на кожне нове відео з налаштуваннями «Додати на відео»")
-            b.setFixedWidth(CARD_ICON[0] + 16)
-            b.clicked.connect(lambda _=False, pid=p.id: self._pick(pid))
-            self.cards.addWidget(b)
-        add = QToolButton(); add.setObjectName("card_add"); add.setText("+"); add.setToolTip("Нова плашка (відео з зеленим фоном)")
-        add.setAccessibleName("Нова плашка")
-        add.setFixedSize(CARD_ICON[0] + 16, CARD_ICON[1] + 32); add.clicked.connect(self.win.new_profile)
-        self.cards.addWidget(add)
-        self.cards.addStretch(1)
-        self.lbl_cards.setText("Плашка для нових відео" if self.win.library.profiles else
-                               "Спершу додай плашку — відео з зеленим фоном")
-
-    def _pick(self, pid: str):
-        """Вибрана картка — плашка, яка сама стане на кожне нове відео (як подвійний клік по ній з відео)."""
-        self.win._ui_state["last_applied_profile_id"] = pid
-        self.win.current_profile_id = pid
-        self.win._save_state(); self.win.refresh_profiles()
-        prof = self.win.profile_of(pid)
-        if prof:
-            self.win.statusBar().showMessage(f"«{prof.name}» стане на кожне нове відео", 4000)
+    def _place_foot(self):
+        """Посилання — по центру зони, під підказкою (вона на c.y + 54 … 76, де c.y = центр − 26)."""
+        self.foot.adjustSize()
+        w, h = int(self.foot.width()), int(self.foot.height())
+        zw, zh = int(self.zone.width()), int(self.zone.height())
+        self.foot.move(max(0, (zw - w) // 2), zh // 2 - 26 + 86)
+        self.foot.resize(min(w, zw), h)
 
     def refresh_recent(self):
         while self.recent_box.count():
@@ -134,12 +109,14 @@ class StartPanel(QWidget):
         rec = [p for p in self.win._ui_state.get("recent_projects", []) if os.path.exists(p)][:3]
         self.lbl_recent_h.setVisible(bool(rec))
         for p in rec:
-            b = QPushButton(Path(p).stem); b.setObjectName("link"); b.setToolTip(p)
+            b = QPushButton(Path(p).stem); b.setObjectName("startlink"); b.setToolTip(p)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, path=p: self.win.open_project(path))
             self.recent_box.addWidget(b)
+        self._place_foot()
 
     def showEvent(self, e):
-        self.refresh_recent(); self.refresh_cards(); super().showEvent(e)
+        self.refresh_recent(); super().showEvent(e)
 
     # перетягування відео прямо на порожній стан
     def dragEnterEvent(self, e):

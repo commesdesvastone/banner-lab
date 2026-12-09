@@ -49,7 +49,8 @@ class PlaybackMixin:
         self.video_item.setSize(QSizeF(info.width, info.height)); self.scene.setSceneRect(0, 0, info.width, info.height)
         self.safe_zone.set_size(info.width, info.height)
         self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
-        self.lbl_video_title.setText(os.path.basename(path)); self.empty_drop_lbl.hide()
+        self.lbl_video_title.setText(os.path.basename(path)); self.set_empty_state(False)
+        QTimer.singleShot(0, self._fit_preview)
         self.timeline.set_strip(None); self._request_strip(path)
         if hasattr(self, "queue_list"): self._refresh_queue_ui()
         self.lbl_info.setText("")
@@ -75,7 +76,7 @@ class PlaybackMixin:
         for lay in list(self.layers.values()): lay.dispose()
         self.layers.clear()
         self.scene.setSceneRect(0, 0, 0, 0)
-        self.lbl_video_title.setText(""); self.empty_drop_lbl.show(); self.timeline.set_strip(None)
+        self.lbl_video_title.setText(""); self.set_empty_state(True); self.timeline.set_strip(None)
         self._refresh_queue_ui(); self.pause_badge.hide()
         self.lbl_info.setText(""); self.btn_clear_v.setEnabled(False)
         self.btn_play.setIcon(self._ico_play); self.update_time_label(0.0)
@@ -311,7 +312,7 @@ class PlaybackMixin:
         self._save_state()
 
     def toggle_timeline(self, on: bool):
-        self.tl_wrap.setVisible(on)
+        self.tl_wrap.setVisible(on and not getattr(self, "_empty", False))   # без відео таймлайна немає
         self.btn_tl_toggle.setText("Таймлайн ▴" if on else "Таймлайн ▾")
         self._save_state() if hasattr(self, "k_fast") else None
         if on:

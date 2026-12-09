@@ -197,7 +197,7 @@ QPushButton#seg2btn { background:transparent; border:0; color:#8a8597; padding:6
 QPushButton#seg2btn:hover { color:#ffffff; }
 QPushButton#seg2btn:checked { background:#24212d; color:#ffffff; }
 QListWidget#library { background:transparent; border:0; padding:0; }
-QListWidget#library::item { background:transparent; border:2px solid transparent; border-radius:8px; margin:2px; padding:4px; color:#b9b4c6; }
+QListWidget#library::item { background:transparent; border:2px solid transparent; border-radius:8px; margin:1px; padding:2px; color:#b9b4c6; }
 QListWidget#library::item:hover { background:#15131b; }
 QListWidget#library::item:selected { background:transparent; border:2px solid #ff3d6e; color:#ffffff; }
 QListWidget#queue { background:transparent; border:0; padding:0; }

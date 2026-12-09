@@ -10,9 +10,9 @@ from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
 from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_fullscreen
-from .common import spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON, GHOST
+from .common import autohide_scrollbar, spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON, GHOST
 
-LIB_ICON = (152, 86)       # мініатюра картки плашки в лівій колонці (≈16:9)
+LIB_ICON = (128, 72)       # мініатюра картки плашки в лівій колонці (≈16:9)
 INSPECTOR_W = 264          # ширина інспектора, коли вибрано появу
 
 
@@ -165,8 +165,10 @@ class BuildMixin:
         self.profile_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.profile_list.setMovement(QListWidget.Movement.Static)
         self.profile_list.setFlow(QListWidget.Flow.LeftToRight); self.profile_list.setWrapping(True)
-        self.profile_list.setIconSize(QSize(*LIB_ICON)); self.profile_list.setGridSize(QSize(LIB_ICON[0] + 18, LIB_ICON[1] + 46))
+        self.profile_list.setIconSize(QSize(*LIB_ICON)); self.profile_list.setGridSize(QSize(LIB_ICON[0] + 18, LIB_ICON[1] + 58))
+        self.profile_list.setUniformItemSizes(True)
         self.profile_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        autohide_scrollbar(self.profile_list)
         self.profile_list.setWordWrap(True); self.profile_list.setSpacing(0)
         self.profile_list.currentItemChanged.connect(self.on_profile_selected)
         self.profile_list.itemDoubleClicked.connect(           # як перетягування: «На всю довжину відео» без діалогу
@@ -175,12 +177,18 @@ class BuildMixin:
         self.profile_list.customContextMenuRequested.connect(self.on_profile_context_menu)
         self.profile_list.setToolTip("Двічі клацніть або перетягніть на кадр — плашка на всю довжину відео "
                                      "(і далі сама на нові відео) · ПКМ — дії")
-        self.left_stack.addWidget(self.profile_list)
+        ppage = QWidget(); pv = QVBoxLayout(ppage); pv.setContentsMargins(0, 0, 0, 0); pv.setSpacing(8)
+        self.btn_new_prof = QPushButton("+  Нова плашка"); self.btn_new_prof.setObjectName("dashed")
+        self.btn_new_prof.setToolTip("Додати плашку (відео з зеленим фоном) — або перетягніть файл у список")
+        self.btn_new_prof.setAccessibleName("Нова плашка"); self.btn_new_prof.clicked.connect(self.new_profile)
+        pv.addWidget(self.profile_list, 1); pv.addWidget(self.btn_new_prof)
+        self.left_stack.addWidget(ppage)
 
         qpage = QWidget(); qv = QVBoxLayout(qpage); qv.setContentsMargins(0, 0, 0, 0); qv.setSpacing(8)
         self.queue_list = QueueListWidget(); self.queue_list.setObjectName("queue")
         self.queue_list.setIconSize(QSize(QUEUE_ICON[0], QUEUE_ICON[1]))
         self.queue_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        autohide_scrollbar(self.queue_list)
         self.queue_list.setTextElideMode(Qt.TextElideMode.ElideMiddle); self.queue_list.setWordWrap(False)
         self.queue_list.itemClicked.connect(lambda it: self.step_queue(self.queue_list.row(it) - self._queue_idx))
         self.queue_list.remove_requested.connect(self.remove_from_queue)          # × на рядку (при наведенні)
@@ -236,7 +244,7 @@ class BuildMixin:
 
         view_wrap = QWidget(); vw_lay = QGridLayout(view_wrap); vw_lay.setContentsMargins(0, 0, 0, 0)
         from .start_panel import StartPanel
-        self.empty_drop_lbl = StartPanel(self)      # порожній стан: зона перетягування + картки плашок
+        self.empty_drop_lbl = StartPanel(self)      # порожній стан: лише зона перетягування
         self.drop_overlay = VideoDropOverlay(view_wrap)
         vw_lay.addWidget(self.view, 0, 0)
         vw_lay.addWidget(self.empty_drop_lbl, 0, 0)
@@ -344,6 +352,18 @@ class BuildMixin:
         root_lay.addLayout(body, 1)
         root_lay.addWidget(self.tl_wrap)
         self.setCentralWidget(root)
+        self.set_empty_state(True)
+
+    def set_empty_state(self, empty: bool):
+        """Без відео в центрі лише зона перетягування: прев'ю, рядок керування й таймлайн сховані, Експорт вимкнено."""
+        self._empty = empty
+        self.empty_drop_lbl.setVisible(empty)
+        self.view.setVisible(not empty)
+        self.ctrl_row.setVisible(not empty)
+        self.tl_wrap.setVisible(not empty and self.btn_tl_toggle.isChecked())
+        self.btn_export.setEnabled(not empty)
+        if empty:
+            self.pause_badge.hide()
 
     def show_left_page(self, i: int):
         """Ліва колонка: 0 — плашки, 1 — відео (черга)."""

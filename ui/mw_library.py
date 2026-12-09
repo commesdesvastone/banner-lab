@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QPen, QIcon, QPixmap, QPainter
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog,
                                QInputDialog, QMenu)
 
@@ -79,29 +79,11 @@ class LibraryMixin:
             it = QListWidgetItem(self._profile_icon(p), f"{p.name}\n{mode_t} · {p.default_duration:g} с")
             it.setData(Qt.ItemDataRole.UserRole, p.id); it.setToolTip(p.path); self.profile_list.addItem(it)
             if p.id == cur: self.profile_list.setCurrentItem(it)
-        add = QListWidgetItem(self._add_tile_icon(), "Нова плашка\n "); add.setData(Qt.ItemDataRole.UserRole, ADD_TILE)
-        add.setToolTip("Додати плашку (відео з зеленим фоном) — або перетягніть файл сюди")
-        add.setForeground(QColor("#8a8597"))
-        self.profile_list.addItem(add)
+        # «+ Нова плашка» — кнопка під списком (як «+ Додати відео»), щоб плитка не обрізалась унизу колонки
         self.profile_list.blockSignals(False)
         self.c_prof.blockSignals(True); self.c_prof.clear()
         for p in self.library.profiles.values(): self.c_prof.addItem(p.name, p.id)
         self.c_prof.blockSignals(False)
-        if hasattr(self, "empty_drop_lbl") and self.empty_drop_lbl.isVisible():
-            self.empty_drop_lbl.refresh_cards()
-
-    @staticmethod
-    def _add_tile_icon():
-        """Іконка плитки «Нова плашка»: пунктирна рамка з «+» (як у макеті)."""
-        W, H = LIB_ICON
-        pm = QPixmap(W, H); pm.fill(Qt.GlobalColor.transparent)
-        g = QPainter(pm); g.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor("#3a3545"), 1.4, Qt.PenStyle.DashLine); pen.setDashPattern([4, 3])
-        g.setPen(pen); g.setBrush(Qt.BrushStyle.NoBrush); g.drawRoundedRect(1, 1, W - 2, H - 2, 7, 7)
-        g.setPen(QPen(QColor("#8a8597"), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        g.drawLine(W // 2 - 8, H // 2, W // 2 + 8, H // 2); g.drawLine(W // 2, H // 2 - 8, W // 2, H // 2 + 8)
-        g.end()
-        return QIcon(pm)
 
     @staticmethod
     def _is_add_tile(item) -> bool:
@@ -134,6 +116,12 @@ class LibraryMixin:
             QTimer.singleShot(0, self.new_profile)
             return
         self.current_profile_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if getattr(self, "_empty", False) and self.current_profile_id:
+            # без відео вибрана картка (рамка-акцент) — плашка, яка сама стане на кожне нове відео
+            self._ui_state["last_applied_profile_id"] = self.current_profile_id
+            prof = self.profile_of(self.current_profile_id)
+            if prof:
+                self.statusBar().showMessage(f"«{prof.name}» стане на кожне нове відео", 4000)
         self._save_state(); self.refresh_all()
 
     def new_profile(self):

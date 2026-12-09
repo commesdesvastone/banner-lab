@@ -1,6 +1,6 @@
 """Спільне для модулів головного вікна: константи, дрібні хелпери, віджети."""
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, Signal, QMimeData, QPoint, QPointF, QRectF
+from PySide6.QtCore import Qt, QTimer, Signal, QMimeData, QPoint, QPointF, QRectF, QObject, QEvent
 from PySide6.QtGui import QColor, QFont, QPen, QPainter, QValidator, QDrag
 from PySide6.QtWidgets import (QApplication, QWidget, QHBoxLayout, QListWidget, QPushButton, QDoubleSpinBox,
                                QLabel, QSizePolicy, QStyle, QStyledItemDelegate)
@@ -410,6 +410,37 @@ class TimeSpin(QDoubleSpinBox):
                 QValidator.State.Intermediate if ok else QValidator.State.Invalid, text, pos)
 
 
+_SB_QSS = ("QScrollBar:vertical {{ background:transparent; width:6px; margin:0; }} "
+           "QScrollBar::handle:vertical {{ background:{}; border-radius:3px; min-height:28px; }} "
+           "QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page "
+           "{{ background:transparent; width:0; height:0; }}")
+
+
+class _AutoHideSB(QObject):
+    """Тонкий вертикальний скролбар без доріжки: повзунок видно лише, коли миша над списком."""
+
+    def __init__(self, view):
+        super().__init__(view); self.sb = view.verticalScrollBar(); self.set_hot(False)
+
+    def set_hot(self, hot: bool):
+        self.sb.setStyleSheet(_SB_QSS.format("#3a3347" if hot else "transparent"))
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.Type.Enter:
+            self.set_hot(True)
+        elif t == QEvent.Type.Leave:
+            self.set_hot(False)
+        return False
+
+
+def autohide_scrollbar(view):
+    """Вертикальний скролбар списку — лише коли потрібен, тонкий, проявляється при наведенні."""
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    f = _AutoHideSB(view); view.installEventFilter(f); view._autohide_sb = f
+    return f
+
+
 def segmented(options, on_pick, obj="seg"):
     """Ряд кнопок-перемикачів (одна вибрана). options: [(текст, значення)]. Повертає (widget, set_value)."""
     w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(4)
@@ -503,6 +534,9 @@ class DurationField(QWidget):
             self._to_slider(self.spin.value())
 
 
+_EXP_MAIN_QSS = "QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; padding:0 14px; }"
+
+
 class ExportButton(QWidget):
     """Кнопка «Експорт» з двох частин: головна — експорт в один клік (під час експорту показує прогрес
     і скасовує повторним кліком), вузька «▾» — діалог експорту з усіма параметрами."""
@@ -512,12 +546,14 @@ class ExportButton(QWidget):
     def __init__(self, text: str = "Експорт", parent=None):
         super().__init__(parent)
         from PySide6.QtWidgets import QHBoxLayout, QPushButton
-        lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(1)
+        lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(0)
         self.main = QPushButton(text); self.main.setObjectName("primary")
         self.more = QPushButton("▾"); self.more.setObjectName("primary"); self.more.setFixedWidth(30)
-        self.main.setStyleSheet("QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; }")
+        for b in (self.main, self.more):          # одна висота — «▾» прилягає до кнопки без щілини
+            b.setFixedHeight(32)
+        self.main.setStyleSheet(_EXP_MAIN_QSS)
         self.more.setStyleSheet("QPushButton#primary { border-top-left-radius:0; border-bottom-left-radius:0; "
-                                "padding:0; }")
+                                "border-left:1px solid rgba(0,0,0,0.22); padding:0; }")
         self.main.setToolTip("Експортувати всі відео в останню папку з останніми налаштуваннями (Ctrl+E)")
         self.more.setToolTip("Параметри експорту…"); self.more.setAccessibleName("Параметри експорту")
         self.main.clicked.connect(self.clicked); self.more.clicked.connect(self.menuRequested)
@@ -545,13 +581,13 @@ class ExportButton(QWidget):
         self.more.setEnabled(not self._busy)
         if not self._busy:
             self.main.setText(self._idle_text)
-            self.main.setStyleSheet("QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; }")
+            self.main.setStyleSheet(_EXP_MAIN_QSS)
             self.main.setToolTip("Експортувати всі відео в останню папку з останніми налаштуваннями (Ctrl+E)")
             return
         f = max(0.001, min(0.999, frac))
         self.main.setText(text)
         self.main.setToolTip("Натисніть, щоб зупинити експорт")
         self.main.setStyleSheet(
-            "QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; "
+            "QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; padding:0 14px; "
             f"background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff3d6e,stop:{f:.3f} #ff3d6e,"
             f"stop:{f + 0.0005:.4f} #5a2333,stop:1 #5a2333); }}")
