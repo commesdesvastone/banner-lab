@@ -100,9 +100,10 @@ def test_download_hash_check():
     real = hashlib.sha256(data).hexdigest()
     app_dir = tempfile.mkdtemp()
     zip_path = Path(_tmp) / "bannerlab_update" / "update.zip"
-    orig = up.urllib.request.urlopen
+    import urllib.request  # updater імпортує urllib ліниво — підміняємо сам модуль
+    orig = urllib.request.urlopen
     try:
-        up.urllib.request.urlopen = _fake_urlopen_factory(data)
+        urllib.request.urlopen = _fake_urlopen_factory(data)
 
         # неправильна контрольна сума -> RuntimeError, архів видалено
         try:
@@ -122,7 +123,7 @@ def test_download_hash_check():
         bat2 = up.download_and_prepare_update("https://dl/x.zip", app_dir)
         check(bat2.suffix == ".bat", "download: omitted sha256 keeps old behaviour")
     finally:
-        up.urllib.request.urlopen = orig
+        urllib.request.urlopen = orig
 
 
 if __name__ == "__main__":
