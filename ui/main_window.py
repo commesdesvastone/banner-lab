@@ -81,7 +81,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self.setMinimumSize(820, 560)
         self.resize(1280, 800)
         self._normal_size = self.size()
-        self._compact = False
         self._slider_scrubbing = False
         self._video_queue = []
         self._queue_idx = -1
@@ -178,11 +177,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self.tools_col_set(False)
         self._adapt_header()
 
-        from core.settings import load_settings, launch_compact
+        from core.settings import load_settings
         self._settings = load_settings()
-        if launch_compact(self._settings, self._ui_state.get("compact", True)):   # Налаштування → «Запуск програми»
-            self.btn_compact.setChecked(True)
-            self.toggle_compact(True)
+        self.set_left_collapsed(self._left_collapsed, save=False)   # згорнута ліва колонка (Ctrl+B) — як була
 
         self._last_update_res = None
         class _UpdSig(QObject):
@@ -205,30 +202,13 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
     def _save_state(self):
         # оновлюємо, а не перезаписуємо: інші модулі (експорт, оновлення, останні проєкти) теж зберігають сюди
         self._ui_state.update({
-            "compact": self._compact,
+            "left_collapsed": bool(getattr(self, "_left_collapsed", False)),
             "last_profile_id": self.current_profile_id,
             "safe_zone": self.btn_safe_zone.isChecked() if hasattr(self, "btn_safe_zone") else False,
             "timeline": self.btn_tl_toggle.isChecked() if hasattr(self, "btn_tl_toggle") else True,
         })
         self._ui_state.setdefault("github_repo", DEFAULT_REPO)
         save_ui_state(self._ui_state)
-
-    def toggle_compact(self, on: bool):
-        """Компактний режим «Тихого режиму»: менше вікно, без лівої колонки (плашки й відео — у ☰ і перетягуванням)."""
-        self._compact = on
-        self.setProperty("compact", "true" if on else "false")
-        self.style().unpolish(self); self.style().polish(self)
-        if on:
-            self._normal_size = self.size()
-            self.left_card.hide()
-            self.resize(900, 680)
-        else:
-            self.left_card.setVisible(not getattr(self, "_preview_fs", False))
-            if self._normal_size.width() > 900:
-                self.resize(self._normal_size)
-        if hasattr(self, "act_compact"):
-            self.act_compact.blockSignals(True); self.act_compact.setChecked(on); self.act_compact.blockSignals(False)
-        self._save_state()
 
     def open_settings(self):
         """☰ → «Налаштування…» (Ctrl+,): одне окреме вікно з налаштуваннями програми.
@@ -240,7 +220,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             self.statusBar().showMessage("Налаштування збережено", 2500)
 
     def apply_settings(self, s: dict):
-        """Застосувати налаштування програми без перезапуску (крім режиму запуску — він діє з наступного старту)."""
+        """Застосувати налаштування програми без перезапуску."""
         from core.settings import apply_core_settings
         self._settings = dict(s)
         apply_core_settings(s)                       # хвіст Pause (core/timing) і апаратне прискорення (exporter)

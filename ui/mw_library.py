@@ -81,6 +81,7 @@ class LibraryMixin:
             if p.id == cur: self.profile_list.setCurrentItem(it)
         # «+ Нова плашка» — кнопка під списком (як «+ Додати відео»), щоб плитка не обрізалась унизу колонки
         self.profile_list.blockSignals(False)
+        if getattr(self, "_left_collapsed", False): self.refresh_rail()
         self.c_prof.blockSignals(True); self.c_prof.clear()
         for p in self.library.profiles.values(): self.c_prof.addItem(p.name, p.id)
         self.c_prof.blockSignals(False)

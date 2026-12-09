@@ -181,6 +181,7 @@ class QueueMixin:
         self.queue_bar.setVisible(False)          # стара смуга черги замінена списком «Відео» зліва
         n = len(self._video_queue)
         self.btn_seg_videos.setText(f"Відео · {len(items)}" if items else "Відео")
+        if getattr(self, "_left_collapsed", False): self.refresh_rail()
         self.lbl_queue_h.setText(f"ЧЕРГА ВІДЕО · {len(items)}")
         self.btn_export.setText("Експорт")
         self.btn_export.setToolTip(f"Експортувати {len(items)} відео в останню папку (Ctrl+E)" if items else "")

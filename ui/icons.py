@@ -120,16 +120,6 @@ def ico_undo(redo: bool = False, color: str = "#b8b3c7") -> QIcon:
     return QIcon(pm)
 
 
-def ico_compact(color: str = "#b8b3c7") -> QIcon:
-    pm, p = _canvas(32)
-    pen = QPen(QColor(color), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.drawRoundedRect(QRectF(5, 6, 22, 20), 3.5, 3.5)
-    p.drawLine(QPointF(18, 6), QPointF(18, 26))
-    p.end()
-    return QIcon(pm)
-
-
 def ico_fullscreen(exit_: bool = False, color: str = "#b9b4c6") -> QIcon:
     """Дві діагональні стрілки: назовні — «на весь екран», всередину — «вийти»."""
     pm, p = _canvas(32)

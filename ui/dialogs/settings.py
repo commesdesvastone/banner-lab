@@ -8,13 +8,11 @@
 import os
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
-                               QLabel, QListWidget, QPushButton, QRadioButton, QSpinBox, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QListWidget, QPushButton, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 from core.settings import AUTOSAVE_CHOICES, TAIL_GUARD_MAX, load_settings, save_settings
 
-_LAUNCH = (("compact", "Компактний"), ("normal", "Звичайний"),
-           ("last", "Як під час останнього закриття"))
 _AUTOSAVE_TEXT = {0: "Вимкнено", 30: "Кожні 30 с", 60: "Щохвилини", 120: "Кожні 2 хв", 300: "Кожні 5 хв"}
 _FOLDER_QSS = "background:#181520; border:1px solid #2a2433; border-radius:8px; padding:6px 9px;"
 _RADIO_QSS = ("QRadioButton { spacing:7px; background:transparent; padding:2px 0; }"
@@ -120,15 +118,7 @@ class SettingsDialog(QDialog):
         self.b_apply.setEnabled(self.collect() != self.settings)
 
     def _page_general(self) -> QWidget:
-        w, v = self._page("Загальне", "Запуск програми, оновлення й автозбереження.")
-        rows = QVBoxLayout(); rows.setSpacing(4)
-        self.launch_group = QButtonGroup(self)
-        self.launch_radios: dict[str, QRadioButton] = {}
-        for key, text in _LAUNCH:
-            rb = QRadioButton(text); self.launch_group.addButton(rb); self.launch_radios[key] = rb; rows.addWidget(rb)
-            rb.toggled.connect(self._changed)
-        self._option(v, "Режим вікна під час запуску", rows,
-                     "Діє з наступного запуску. Перемкнути зараз — Ctrl+M.")
+        w, v = self._page("Загальне", "Оновлення й автозбереження.")
         self.k_update = QCheckBox("Перевіряти оновлення автоматично")
         self.k_update.toggled.connect(self._changed)
         self._option(v, None, self.k_update,
@@ -234,7 +224,6 @@ class SettingsDialog(QDialog):
     # ---------- значення ----------
     def _load_values(self):
         s = self.settings
-        self.launch_radios.get(s.get("launch_mode", "last"), self.launch_radios["last"]).setChecked(True)
         self.k_update.setChecked(bool(s.get("auto_update_check", True)))
         i = self.c_autosave.findData(int(s.get("autosave_s", 60)))
         self.c_autosave.setCurrentIndex(max(0, i))
@@ -246,12 +235,9 @@ class SettingsDialog(QDialog):
         self.k_fast.setChecked(bool(s.get("fast_preview", True)))
         self.c_par.setCurrentIndex(max(0, self.c_par.findData(int(s.get("export_parallel", 0) or 0))))
 
-    def launch_mode(self) -> str:
-        return next((k for k, rb in self.launch_radios.items() if rb.isChecked()), "last")
-
     def collect(self) -> dict:
         out = dict(self.settings)
-        out.update(launch_mode=self.launch_mode(), auto_update_check=self.k_update.isChecked(),
+        out.update(auto_update_check=self.k_update.isChecked(),
                    autosave_s=int(self.c_autosave.currentData()), export_folder=self._folder,
                    hw_accel=self.k_hw.isChecked(), warn_no_banner=self.k_warn.isChecked(),
                    tail_guard_s=self.s_tail.value(), auto_banner=self.k_auto_banner.isChecked(),

@@ -43,10 +43,10 @@ import core.store as _cs
 _cs.save_ui_state = lambda *a, **k: None
 from ui.main_window import MainWindow
 w = MainWindow()
-w.toggle_compact(True); w.toggle_compact(False)
+w.set_left_collapsed(True); w.set_left_collapsed(False)
 w._refresh_queue_ui(); w.refresh_profiles(); w.refresh_all(); w._adapt_header()
 w._update_pause_badge(); w.jump_placement(1); w._autosave(); w._offer_recovery()
 from ui.export_dialog import ExportDialog
 d = ExportDialog(w, ["/tmp/a.mp4", "/tmp/b.mp4"], {}, {}, [], ui_state={})
 d._update_summary(); d._on_planned([("/tmp/a.mp4", "/tmp/out/a.mp4")]); d.rows[0].update_state(0.5, "work"); d.rows[1].update_state(1.0, "done: x")
-print("[OK] MainWindow, compact mode, refresh paths and ExportDialog construct without errors (stub Qt)")
+print("[OK] MainWindow, collapsible left column, refresh paths and ExportDialog construct without errors (stub Qt)")

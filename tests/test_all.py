@@ -56,7 +56,7 @@ def test_syntax_and_ui_callbacks():
     # Явна перевірка усіх ключових кнопок та обробників MainWindow
     required_mw = [
         "open_video", "open_video_batch", "step_queue", "clear_video", "toggle_timeline", "toggle_safe_zone", "open_project", "save_project",
-        "batch_export", "toggle_compact", "export_video", "new_profile", "add_placement",
+        "batch_export", "set_left_collapsed", "export_video", "new_profile", "add_placement",
         "rename_profile", "duplicate_profile", "delete_profile", "on_profile_context_menu", "add_profiles_from_paths", "copy_placement", "paste_placement", "clear_all_placements", "open_banner_editor", "clear_queue",
         "toggle_play", "seek", "goto_time", "on_fast_toggled",
         "select_placement", "on_timeline_edit", "delete_placement", "duplicate_placement",

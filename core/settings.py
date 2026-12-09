@@ -11,14 +11,12 @@ from .store import app_dir
 
 _log = get_logger(__name__)
 
-# режим запуску: "last" — як під час останнього закриття (поведінка до появи налаштування),
-# "compact" — завжди компактний, "normal" — завжди звичайний
-LAUNCH_MODES = ("last", "compact", "normal")
+# ключі, яких більше немає (компактний режим прибрано в 1.7.1): зі старих settings.json просто відкидаються
+LEGACY_KEYS = ("launch_mode",)
 AUTOSAVE_CHOICES = (0, 30, 60, 120, 300)      # секунди; 0 — вимкнено
 TAIL_GUARD_MAX = 60
 
 DEFAULTS: dict = {
-    "launch_mode": "last",
     "auto_update_check": True,     # перевіряти оновлення під час запуску і раз на 6 год
     "autosave_s": 60,              # автозбереження відновлення після збою
     "export_folder": "",           # "" — остання папка експорту
@@ -38,8 +36,8 @@ def settings_path() -> Path:
 def _valid(s: dict) -> dict:
     out = dict(DEFAULTS)
     out.update(s)
-    if out.get("launch_mode") not in LAUNCH_MODES:
-        out["launch_mode"] = DEFAULTS["launch_mode"]
+    for k in LEGACY_KEYS:
+        out.pop(k, None)
     for k in ("auto_update_check", "hw_accel", "warn_no_banner", "auto_banner", "fast_preview"):
         if not isinstance(out.get(k), bool):
             out[k] = DEFAULTS[k]
@@ -84,12 +82,3 @@ def apply_core_settings(s: dict) -> None:
     exporter.set_hw_accel(bool(s.get("hw_accel", True)))
     batch.set_workers_override(int(s.get("export_parallel", 0) or 0))
 
-
-def launch_compact(settings: dict, last_compact: bool) -> bool:
-    """Чи запускати програму в компактному режимі."""
-    mode = settings.get("launch_mode", "last")
-    if mode == "compact":
-        return True
-    if mode == "normal":
-        return False
-    return bool(last_compact)

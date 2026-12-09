@@ -12,16 +12,16 @@ os.environ["APPDATA"] = tempfile.mkdtemp(prefix="bl_settings_")
 
 from core import exporter, timing
 from core.models import OVERLAY, PAUSE
-from core.settings import (DEFAULTS, apply_core_settings, launch_compact, load_settings, save_settings,
+from core.settings import (DEFAULTS, apply_core_settings, load_settings, save_settings,
                            settings_path)
 
 # --- core: збереження/читання, пошкоджений файл, неприпустимі значення
 tmp = os.path.join(tempfile.mkdtemp(), "settings.json")
 assert load_settings(tmp) == DEFAULTS, "файлу немає — значення за замовчуванням"
-assert DEFAULTS == {"launch_mode": "last", "auto_update_check": True, "autosave_s": 60, "export_folder": "",
+assert DEFAULTS == {"auto_update_check": True, "autosave_s": 60, "export_folder": "",
                     "hw_accel": True, "warn_no_banner": True, "tail_guard_s": 15, "auto_banner": True,
                     "export_parallel": 0, "fast_preview": True}, "типові = поточна поведінка"
-full = {"launch_mode": "normal", "auto_update_check": False, "autosave_s": 300, "export_folder": "D:\\out",
+full = {"auto_update_check": False, "autosave_s": 300, "export_folder": "D:\\out",
         "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 30, "auto_banner": False,
         "export_parallel": 3, "fast_preview": False, "future_key": 7}
 save_settings(full, tmp)
@@ -39,10 +39,11 @@ for raw, exp in ((-5, 0), (90, 60), (12.4, 12), (True, 15)):
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump([1, 2], fh)
 assert load_settings(tmp) == DEFAULTS
-assert launch_compact({"launch_mode": "compact"}, False) is True
-assert launch_compact({"launch_mode": "normal"}, True) is False
-assert launch_compact({"launch_mode": "last"}, True) is True and launch_compact({}, False) is False
-print("[OK] settings.json: defaults, round-trip, corrupt file, invalid values, launch mode")
+# компактний режим прибрано: старий ключ «Режим запуску» з settings.json просто відкидається, без помилок
+for old in ("compact", "normal", "last", "fullscreen", 5):
+    save_settings({"launch_mode": old, "autosave_s": 120}, tmp)
+    s = load_settings(tmp); assert "launch_mode" not in s and s["autosave_s"] == 120, s
+print("[OK] settings.json: defaults, round-trip, corrupt file, invalid values, legacy launch_mode ignored")
 
 # --- хвіст Pause: core/timing бере налаштоване значення (типово 15 с)
 assert timing.tail_guard() == 15.0
@@ -116,11 +117,17 @@ from ui.dialogs import SettingsDialog
 from ui.dialogs.settings import SECTIONS
 import ui.dialogs as dialogs_pkg
 
-for mode, expect in (("compact", True), ("normal", False)):
-    save_settings({"launch_mode": mode})
+# старі settings.json / ui_state з компактним режимом відкриваються без помилок; колонка — як була згорнута
+from core.store import load_ui_state, save_ui_state
+for mode in ("compact", "normal"):
+    with open(settings_path(), "w", encoding="utf-8") as fh:
+        json.dump({"launch_mode": mode}, fh)
+    st = load_ui_state(); st["compact"] = True; st["left_collapsed"] = mode == "compact"; save_ui_state(st)
     w = MainWindow(); app.processEvents()
-    print("launch", mode, "->", "compact" if w._compact else "normal"); assert w._compact is expect, mode
+    assert not hasattr(w, "toggle_compact") and not hasattr(w, "btn_compact")
+    assert w._left_collapsed is (mode == "compact") and w.left_rail.isVisibleTo(w) is (mode == "compact"), mode
     w.close(); w.deleteLater(); app.processEvents()
+st = load_ui_state(); st["left_collapsed"] = False; save_ui_state(st)
 
 # автоперевірка оновлень і автозбереження під час запуску
 upd_calls: list = []
@@ -128,7 +135,7 @@ _orig_check = MainWindow.check_updates_silent
 MainWindow.check_updates_silent = lambda self: upd_calls.append(self)
 for auto, exp_calls in ((False, 0), (True, 1)):
     upd_calls.clear()
-    save_settings({"launch_mode": "normal", "auto_update_check": auto, "autosave_s": 30 if auto else 0,
+    save_settings({"auto_update_check": auto, "autosave_s": 30 if auto else 0,
                    "tail_guard_s": 20, "hw_accel": not auto})
     w = MainWindow()
     import time as _t
@@ -141,7 +148,7 @@ for auto, exp_calls in ((False, 0), (True, 1)):
     assert timing.tail_guard() == 20.0 and exporter.hw_accel_enabled() is (not auto), "core-налаштування застосовано"
     w.close(); w.deleteLater(); app.processEvents()
 MainWindow.check_updates_silent = _orig_check
-save_settings({"launch_mode": "normal"}); apply_core_settings(DEFAULTS)
+save_settings({}); apply_core_settings(DEFAULTS)
 print("[OK] startup: auto update check / 6 h timer, autosave interval, tail guard, hw accel from settings.json")
 
 w = MainWindow(); w.show(); app.processEvents()
@@ -160,7 +167,7 @@ assert [d.nav.item(i).text() for i in range(d.nav.count())] == list(SECTIONS) ==
 assert d.stack.count() == 5 and d.windowTitle() == "Налаштування"
 for i in range(5):
     d.nav.setCurrentRow(i); assert d.stack.currentIndex() == i
-assert d.launch_radios["normal"].isChecked(), "вікно показує збережений режим"
+assert not hasattr(d, "launch_radios"), "«Режим запуску» прибрано"
 assert d.k_update.isChecked() and d.k_hw.isChecked() and d.k_warn.isChecked()
 assert d.c_autosave.currentData() == 60 and d.s_tail.value() == 15
 assert [d.c_autosave.itemData(i) for i in range(d.c_autosave.count())] == [0, 30, 60, 120, 300]
@@ -184,14 +191,14 @@ notify_mod.ask_confirm = _orig_ask
 
 # «Застосувати»: зберегти й застосувати без закриття
 out_dir = tempfile.mkdtemp()
-d.launch_radios["compact"].setChecked(True); d.k_update.setChecked(False)
+d.k_update.setChecked(False)
 d.c_autosave.setCurrentIndex(d.c_autosave.findData(120)); d._set_folder(out_dir)
 d.k_hw.setChecked(False); d.k_warn.setChecked(False); d.s_tail.setValue(25)
 assert d.b_apply.isEnabled()
 d.applied.connect(w.apply_settings)
 d.b_apply.click()
 saved = load_settings(settings_path())
-assert saved == {**DEFAULTS, "launch_mode": "compact", "auto_update_check": False, "autosave_s": 120,
+assert saved == {**DEFAULTS, "auto_update_check": False, "autosave_s": 120,
                  "export_folder": out_dir, "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 25}, saved
 assert not d.b_apply.isEnabled() and d.isVisible() is False   # діалог не відкривався exec — просто не закрито
 assert w._settings == saved and timing.tail_guard() == 25.0 and exporter.hw_accel_enabled() is False

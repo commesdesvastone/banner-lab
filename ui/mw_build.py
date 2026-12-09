@@ -3,13 +3,14 @@
 from PySide6.QtCore import Qt, QSize, QObject, QEvent, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QColor, QKeySequence, QShortcut, QPen, QIcon, QPixmap, QPainter, QBrush
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QGraphicsOpacityEffect,
-                               QListWidget, QPushButton, QLabel, QComboBox, QSpinBox, QCheckBox, QSlider, QScrollArea, QFormLayout, QToolButton, QFrame,
+                               QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox, QSpinBox, QCheckBox, QSlider, QScrollArea, QFormLayout, QToolButton, QFrame,
                                QLineEdit, QTabWidget, QMenu, QSizePolicy)
 
 from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
-from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_fullscreen
+from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_fullscreen
+LEFT_W, RAIL_W, RAIL_ICON = 190, 56, 40   # ліва колонка: повна / згорнута смужка, мініатюра плашки
 from .common import autohide_scrollbar, spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON, GHOST
 
 LIB_ICON = (128, 72)       # мініатюра картки плашки в лівій колонці (≈16:9)
@@ -100,7 +101,6 @@ class BuildMixin:
         proj_menu.addAction("Зберегти як…", lambda: self.save_project(True))
         proj_menu.addSeparator()
         proj_menu.addAction(ico_export("#b9b4c6"), "Експорт з параметрами…", self.export_video)
-        self.act_compact = proj_menu.addAction("Компактний режим  (Ctrl+M)"); self.act_compact.setCheckable(True)
         # оновлення, звіт про помилку й папка журналів — у вікні «Налаштування»
         self.act_settings = proj_menu.addAction("Налаштування…  (Ctrl+,)", self.open_settings)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
@@ -115,11 +115,6 @@ class BuildMixin:
         self.lbl_projname = QLabel("Новий проєкт", self._hidden); self.lbl_projname.setObjectName("projname")
         self.lbl_saved = QLabel("", self._hidden); self.lbl_saved.setObjectName("saved")
 
-        self.btn_compact = QPushButton("Компакт", self._hidden); self.btn_compact.setIcon(ico_compact()); self.btn_compact.setCheckable(True)
-        self.btn_compact.setToolTip("Компактний режим (Ctrl+M)"); self.btn_compact.clicked.connect(self.toggle_compact)
-        QShortcut(QKeySequence("Ctrl+M"), self, activated=self.btn_compact.click)
-        self.btn_exit_compact = QPushButton("Звичайний", self._hidden); self.btn_exit_compact.clicked.connect(self.btn_compact.click)
-
         self.btn_update = QPushButton("Оновити"); self.btn_update.setIcon(ico_update("#544f63")); self.btn_update.setObjectName("ghost")
         self.btn_update.setEnabled(False)
         self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: ☰ → Налаштування…")
@@ -131,7 +126,6 @@ class BuildMixin:
         self.btn_export = b_exp
         nav_top.addWidget(self.btn_proj); nav_top.addWidget(self.lbl_head, 1)
         nav_top.addWidget(self.btn_update); nav_top.addWidget(b_exp)
-        self.act_compact.triggered.connect(lambda: self.btn_compact.click())
         root_lay.addWidget(self._header)
 
         # стара смуга черги (◀ ▶) — замінена списком «Відео»; кнопки лишаються для сумісності
@@ -144,7 +138,7 @@ class BuildMixin:
         body = QHBoxLayout(); body.setSpacing(16)
 
         # Ліва колонка ~190 px: перемикач «Плашки | Відео · N», без рамок і заголовків
-        self.left_card = QFrame(); self.left_card.setObjectName("side"); self.left_card.setFixedWidth(190)
+        self.left_card = QFrame(); self.left_card.setObjectName("side"); self.left_card.setFixedWidth(LEFT_W)
         lcl = QVBoxLayout(self.left_card); lcl.setContentsMargins(0, 0, 0, 0); lcl.setSpacing(0)
         self.left_panel = QWidget()
         lv = QVBoxLayout(self.left_panel); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(10)
@@ -156,7 +150,13 @@ class BuildMixin:
             b.clicked.connect(lambda _=False, i=i: self.show_left_page(i))
             sh.addWidget(b)
         self.btn_seg_banners.setChecked(True)
-        lv.addWidget(seg)
+        seg_row = QHBoxLayout(); seg_row.setContentsMargins(0, 0, 0, 0); seg_row.setSpacing(4)
+        seg_row.addWidget(seg, 1)
+        self.btn_left_collapse = QToolButton(); self.btn_left_collapse.setObjectName("rail_btn"); self.btn_left_collapse.setText("‹")
+        self.btn_left_collapse.setToolTip("Згорнути колонку (Ctrl+B)"); self.btn_left_collapse.setAccessibleName("Згорнути колонку")
+        self.btn_left_collapse.setFixedSize(24, 30); self.btn_left_collapse.clicked.connect(lambda: self.set_left_collapsed(True))
+        seg_row.addWidget(self.btn_left_collapse)
+        lv.addLayout(seg_row)
         self.left_stack = QStackedWidget()
 
         self.profile_list = ProfileListWidget(self)
@@ -204,6 +204,32 @@ class BuildMixin:
         self.lbl_queue_h = QLabel("", self._hidden)          # колишній заголовок «ЧЕРГА ВІДЕО» — тепер у перемикачі
         self.lbl_prof_h = QLabel("", self._hidden)
         lcl.addWidget(self.left_panel, 1)
+
+        # Згорнута колонка (Ctrl+B): вузька смужка з мініатюрами плашок, «+» і лічильником відео
+        self.left_rail = QWidget(); rv = QVBoxLayout(self.left_rail); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(6)
+        self.btn_left_expand = QToolButton(); self.btn_left_expand.setObjectName("rail_btn"); self.btn_left_expand.setText("›")
+        self.btn_left_expand.setToolTip("Розгорнути колонку (Ctrl+B)"); self.btn_left_expand.setAccessibleName("Розгорнути колонку")
+        self.btn_left_expand.setFixedSize(RAIL_W - 8, 30); self.btn_left_expand.clicked.connect(lambda: self.set_left_collapsed(False))
+        rv.addWidget(self.btn_left_expand, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.rail_list = QListWidget(); self.rail_list.setObjectName("rail")
+        self.rail_list.setIconSize(QSize(RAIL_ICON, RAIL_ICON)); self.rail_list.setSpacing(2)
+        self.rail_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        autohide_scrollbar(self.rail_list)
+        self.rail_list.currentItemChanged.connect(self._on_rail_selected)
+        self.rail_list.itemDoubleClicked.connect(lambda it: self.add_placement_at(it.data(Qt.ItemDataRole.UserRole)))
+        rv.addWidget(self.rail_list, 1)
+        self.btn_rail_new = QToolButton(); self.btn_rail_new.setObjectName("rail_btn"); self.btn_rail_new.setText("+")
+        self.btn_rail_new.setToolTip("Нова плашка"); self.btn_rail_new.setAccessibleName("Нова плашка")
+        self.btn_rail_new.setFixedSize(RAIL_W - 8, 30); self.btn_rail_new.clicked.connect(self.new_profile)
+        rv.addWidget(self.btn_rail_new, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.btn_rail_videos = QToolButton(); self.btn_rail_videos.setObjectName("rail_badge")
+        self.btn_rail_videos.setFixedSize(RAIL_W - 8, 26)
+        self.btn_rail_videos.clicked.connect(lambda: (self.set_left_collapsed(False), self.show_left_page(1)))
+        rv.addWidget(self.btn_rail_videos, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.left_rail.hide()
+        lcl.addWidget(self.left_rail, 1)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=lambda: self.set_left_collapsed(not self._left_collapsed))
+        self._left_collapsed = bool(getattr(self, "_ui_state", {}).get("left_collapsed", False))   # застосовується в кінці __init__
         body.addWidget(self.left_card)
 
         # Центр: кадр майже на все місце + один рядок керування (тьмяний, поки миша не над прев'ю)
@@ -340,7 +366,6 @@ class BuildMixin:
         self.right_card.setMinimumWidth(0); self.right_card.setMaximumWidth(INSPECTOR_W)
         rc_lay = QVBoxLayout(self.right_card); rc_lay.setContentsMargins(14, 12, 12, 12); rc_lay.setSpacing(6)
         self.right_panel = self.build_inspector()
-        self.compact_tabs = QTabWidget(self._hidden)
         rc_lay.addWidget(self.right_panel, 1)
         self.right_card.hide()
         self._insp_defaults = False                 # інспектор відкрито для «налаштувань нових плашок»
@@ -364,6 +389,45 @@ class BuildMixin:
         self.btn_export.setEnabled(not empty)
         if empty:
             self.pause_badge.hide()
+
+    def set_left_collapsed(self, on: bool, save: bool = True):
+        """Ліва колонка: повна (190 px, «Плашки | Відео») або вузька смужка мініатюр плашок (Ctrl+B)."""
+        self._left_collapsed = bool(on)
+        self.left_panel.setVisible(not on)
+        self.left_rail.setVisible(on)
+        self.left_card.setFixedWidth(RAIL_W if on else LEFT_W)
+        if on:
+            self.refresh_rail()
+        if save:
+            self._save_state()
+
+    def refresh_rail(self):
+        """Мініатюри плашок у згорнутій колонці (поточна — з акцентною рамкою) і лічильник відео."""
+        if not hasattr(self, "rail_list"):
+            return
+        self.rail_list.blockSignals(True); self.rail_list.clear()
+        for p in self.library.profiles.values():
+            it = QListWidgetItem(self._profile_icon(p), "")
+            it.setData(Qt.ItemDataRole.UserRole, p.id); it.setToolTip(p.name)
+            it.setSizeHint(QSize(RAIL_ICON + 8, RAIL_ICON + 8))
+            self.rail_list.addItem(it)
+            if p.id == self.current_profile_id:
+                self.rail_list.setCurrentItem(it)
+        self.rail_list.blockSignals(False)
+        n = len(self._video_queue) if len(self._video_queue) > 1 else (1 if self.orig_video else 0)
+        self.btn_rail_videos.setText(f"🎞 {n}")
+        self.btn_rail_videos.setToolTip(f"Відео: {n} — розгорнути список" if n else "Відео ще немає")
+
+    def _on_rail_selected(self, cur, _prev=None):
+        """Клік по мініатюрі — те саме, що клік по картці в повній колонці."""
+        if cur is None:
+            return
+        pid = cur.data(Qt.ItemDataRole.UserRole)
+        for i in range(self.profile_list.count()):
+            it = self.profile_list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) == pid:
+                self.profile_list.setCurrentItem(it)
+                break
 
     def show_left_page(self, i: int):
         """Ліва колонка: 0 — плашки, 1 — відео (черга)."""

@@ -123,11 +123,6 @@ QDialog, QProgressDialog, QMessageBox { background:#100f15; }
 QProgressBar { background:#1b1824; border:0; border-radius:6px; text-align:center; height:12px; }
 QProgressBar::chunk { background:#ff3d6e; border-radius:6px; }
 
-QMainWindow[compact="true"] * { font-size: 12px; }
-QMainWindow[compact="true"] QPushButton, QMainWindow[compact="true"] QToolButton { padding: 4px 8px; border-radius: 7px; }
-QMainWindow[compact="true"] QPushButton#primary { padding: 6px 12px; font-size: 12px; }
-QMainWindow[compact="true"] QPushButton#play { border-radius: 15px; }
-QMainWindow[compact="true"] QLineEdit, QMainWindow[compact="true"] QDoubleSpinBox, QMainWindow[compact="true"] QSpinBox, QMainWindow[compact="true"] QComboBox { padding: 3px 6px; border-radius: 6px; }
 
 /* --- редизайн 1.2 --- */
 QFrame#card { background:#100f15; border:1px solid #1f1c27; border-radius:14px; }
@@ -151,7 +146,6 @@ QLabel#logo { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-weight:
 QFrame#stage { background:transparent; border:0; }
 QPushButton#play { background:#ffffff; border:0; border-radius:19px; padding:0; }
 QPushButton#play:hover { background:#e9e6f0; }
-QMainWindow[compact="true"] QPushButton#play { border-radius:17px; }
 QPushButton#tool { background:transparent; border:1px solid #262230; color:#b9b4c6; border-radius:7px; padding:4px 10px; font-size:12px; min-height:22px; }
 QPushButton#tool:hover { border-color:#3a2f45; color:#ffffff; }
 QPushButton#tool:checked { background:rgba(255,61,110,0.12); border-color:#3a2f45; color:#ff7a9b; }
@@ -214,4 +208,13 @@ QPushButton#segbig { border-radius:8px; }
 QPushButton#segbig:checked { background:rgba(255,61,110,0.12); border-color:#ff3d6e; }
 QTabWidget#inspector > QTabBar { border-radius:8px; }
 QMenu { border-radius:8px; }
+/* --- згорнута ліва колонка (Ctrl+B) --- */
+QListWidget#rail { background:transparent; border:0; padding:0; }
+QListWidget#rail::item { border:2px solid transparent; border-radius:9px; padding:2px; margin:1px 4px; }
+QListWidget#rail::item:selected { border:2px solid #ff3d6e; background:#1d1a26; }
+QListWidget#rail::item:hover { border-color:#3a2f45; }
+QToolButton#rail_btn { background:transparent; border:1px solid #262230; border-radius:7px; color:#b9b4c6; font-size:15px; }
+QToolButton#rail_btn:hover { border-color:#3a2f45; color:#ffffff; }
+QToolButton#rail_badge { background:#17151e; border:0; border-radius:8px; color:#b9b4c6; font-size:11px; }
+QToolButton#rail_badge:hover { color:#ffffff; }
 """
