@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:                       # urllib/ssl — ~0,15 с; вантажимо лише під час перевірки оновлень
     import urllib.request
 
-_BASE_VERSION = "1.7.0"  # версія, зашита в коді
+_BASE_VERSION = "1.8.0"  # версія, зашита в коді
 _APP_ROOT = Path(__file__).resolve().parent.parent
 _INSTALLED_FILE = _APP_ROOT / "installed_version.txt"
 DEFAULT_REPO = "commesdesvastone/banner-lab"
