@@ -104,6 +104,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._undo_stack, self._redo_stack = [], []
         self._histories: dict[str, tuple[list, list]] = {}   # історії undo/redo інших відео пачки
         self.done_pauses, self.pause_ctx = set(), None
+        self._pause_off, self._pause_running = 0.0, False   # з якої секунди йде пауза; чи йде (а не стоїть)
         self.pause_clock = QElapsedTimer(); self.pause_timer = QTimer(singleShot=True); self.pause_timer.timeout.connect(self.end_pause)
         self._scrub_timer = QElapsedTimer(); self._scrub_timer.start()
 

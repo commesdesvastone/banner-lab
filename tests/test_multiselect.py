@@ -125,7 +125,10 @@ assert set(w.selected_ids) == {pls[0].id, pls[1].id}, w.selected_ids
 
 # Ctrl+C / Ctrl+V — два з тим самим проміжком від позначки часу
 gap = pls[1].start - pls[0].start
-w.copy_selected(); w.seek(20.0, throttle=False); wait()
+from core.timing import output_time
+spans = [(x.start, x.duration) for x in w.playable_pauses()]
+w.copy_selected(); w.seek(output_time(20.0, spans), throttle=False); wait()   # плейхед — у часі готового ролика
+assert abs(w.cur_time() - 20.0) < 0.05, w.cur_time()
 n0 = len(w.project.placements)
 w.paste_placement(); wait()
 assert len(w.project.placements) == n0 + 2

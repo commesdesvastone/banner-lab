@@ -93,6 +93,69 @@ def output_time(source_t: float, pauses: list[tuple[float, float]]) -> float:
     return source_t + sum(d for s, d in pauses if s <= source_t + 1e-9)
 
 
+def _pause_order(pauses: list[tuple[float, float]]) -> list[int]:
+    return sorted(range(len(pauses)), key=lambda k: (pauses[k][0], k))
+
+
+def pause_windows(pauses: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """[початок, кінець) «застиглого кадру» кожної Pause у вихідному часі — в порядку `pauses`.
+    Пауза в момент s стоїть після всіх пауз, що почались раніше (як сегменти в експорті)."""
+    res: list[tuple[float, float]] = [(0.0, 0.0)] * len(pauses)
+    shift = 0.0
+    for i in _pause_order(pauses):
+        s, d = pauses[i]
+        res[i] = (s + shift, s + shift + d)
+        shift += d
+    return res
+
+
+def output_duration(video_duration: float, pauses: list[tuple[float, float]]) -> float:
+    """Довжина готового відео: відео + усі паузи."""
+    return video_duration + sum(d for _, d in pauses)
+
+
+def source_at(out_t: float, pauses: list[tuple[float, float]]) -> tuple[float, int | None, float]:
+    """Вихідний час → (час джерела, індекс Pause в `pauses` або None, скільки секунд пауза вже йде).
+    Усередині паузи відео стоїть на кадрі її початку. Обернена до `output_time` поза паузами."""
+    shift = 0.0
+    for i in _pause_order(pauses):
+        s, d = pauses[i]
+        a = s + shift
+        if out_t < a - 1e-9:
+            break
+        if out_t < a + d - 1e-9:
+            return s, i, out_t - a
+        shift += d
+    return out_t - shift, None, 0.0
+
+
+@dataclass(frozen=True)
+class OutSegment:
+    """Відрізок доріжки відео у вихідному часі: kind = "video" (іде відео) або "frozen" (Pause, кадр стоїть)."""
+    kind: str
+    out_a: float
+    out_b: float
+    src_a: float                  # час джерела на початку відрізка
+    pause: int | None = None      # індекс Pause в `pauses` для "frozen"
+
+
+def output_segments(video_duration: float, pauses: list[tuple[float, float]]) -> list[OutSegment]:
+    """Доріжка відео в часі готового ролика: відео розрізане на кожній Pause, між шматками — застиглий кадр."""
+    segs: list[OutSegment] = []
+    shift = prev = 0.0
+    for i in _pause_order(pauses):
+        s, d = pauses[i]
+        s = min(max(s, prev), video_duration)
+        if s > prev + 1e-9:
+            segs.append(OutSegment("video", prev + shift, s + shift, prev))
+        segs.append(OutSegment("frozen", s + shift, s + shift + d, s, i))
+        shift += d
+        prev = s
+    if video_duration > prev + 1e-9 or not segs:
+        segs.append(OutSegment("video", prev + shift, video_duration + shift, prev))
+    return segs
+
+
 def visible_window(out_start: float, duration: float) -> tuple[float, float]:
     """[початок, кінець) видимості плашки у вихідному часі."""
     return out_start, out_start + max(0.0, duration)

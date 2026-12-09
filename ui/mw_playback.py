@@ -8,8 +8,8 @@ from PySide6.QtMultimedia import QMediaPlayer
 
 from core import bgpool
 from core.models import PAUSE
-from core.timing import (banner_envelope, banner_opacity, banner_y_offset, dim_factor, output_time,
-                         visible_window)
+from core.timing import (banner_envelope, banner_opacity, banner_y_offset, dim_factor, output_duration,
+                         output_time, pause_windows, source_at, visible_window)
 from core.probe import probe
 from core.proxy import needs_proxy
 from .timeline import fmt_time
@@ -128,37 +128,92 @@ class PlaybackMixin:
         if self._preroll:
             self._preroll = False; self.main_audio.setMuted(False)
         if self.pause_ctx:
-            self.stop_pause(); self.main_player.pause(); self.btn_play.setIcon(self._ico_play); return
+            self._toggle_pause_run(); return
         if self.main_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.main_player.pause(); self.btn_play.setIcon(self._ico_play)
         else:
             if self.main_player.position() >= self.info.duration * 1000 - 100: self.seek(0)
+            if self.pause_ctx:                    # на початку ролика стоїть Pause
+                self._toggle_pause_run(); return
             self.main_player.play(); self.btn_play.setIcon(self._ico_pause)
 
+    def _toggle_pause_run(self):
+        """Play/pause, коли плейхед усередині Pause: відео стоїть, плашка зупиняється / йде далі з того ж місця."""
+        p = self.pause_ctx
+        if self._pause_running:
+            self._pause_off = self._pause_local(); self._pause_running = False
+            self.pause_timer.stop(); self.btn_play.setIcon(self._ico_play)
+            return
+        rem = p.duration - self._pause_off
+        if rem <= 0.01:
+            self.end_pause(); self.btn_play.setIcon(self._ico_pause); return
+        self._pause_running = True; self.pause_clock.start()
+        self.pause_timer.start(int(rem * 1000)); self.btn_play.setIcon(self._ico_pause)
+
+    # --- час готового відео (Pause подовжують ролик; та сама математика, що в експорті: core/timing.py) ---
+    def playable_pauses(self) -> list:
+        """Pause, що будуть у готовому відео (як в експорті: є файл плашки, тривалість > 0, у межах відео)."""
+        if not self.info: return []
+        res = []
+        for q in self.project.placements:
+            if q.mode != PAUSE or q.duration <= 0 or q.start >= self.info.duration: continue
+            pr = self.profile_of(q.profile_id)
+            if pr is not None and os.path.exists(pr.path): res.append(q)
+        return res
+
+    def out_duration(self) -> float:
+        """Довжина готового ролика: відео + усі Pause."""
+        if not self.info: return 0.0
+        return output_duration(self.info.duration, [(q.start, q.duration) for q in self.playable_pauses()])
+
+    def _pause_local(self) -> float:
+        """Скільки секунд поточна пауза вже йде (з урахуванням старту з середини)."""
+        p = self.pause_ctx
+        if not p: return 0.0
+        run = self.pause_clock.elapsed() / 1000.0 if self._pause_running else 0.0
+        return min(p.duration, self._pause_off + run)
+
+    def cur_out_time(self) -> float:
+        """Плейхед у часі готового ролика."""
+        return self.cur_time() + self._output_shift_now(self.playable_pauses())
+
     def seek(self, t, throttle: bool = False):
+        """t — час ГОТОВОГО ролика (як на лінійці таймлайна). Усередині Pause відео стоїть на її кадрі,
+        а плашка — на відповідній секунді; play продовжує плашку звідти."""
         if not self.info: return
-        self.stop_pause(); t = max(0.0, min(t, self.info.duration))
+        was_playing = (self.main_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+                       or (self.pause_ctx is not None and self._pause_running))
+        self.stop_pause()
+        pauses = self.playable_pauses(); spans = [(q.start, q.duration) for q in pauses]
+        T = max(0.0, min(t, output_duration(self.info.duration, spans)))
+        src, idx, off = source_at(T, spans)
+        src = max(0.0, min(src, self.info.duration))
         if not throttle or self._scrub_timer.elapsed() >= 35:
-            self.main_player.setPosition(int(t * 1000))
+            self.main_player.setPosition(int(src * 1000))
             self._scrub_timer.restart()
-        self.done_pauses = {p.id for p in self.project.placements if p.mode == PAUSE and p.start < t - 0.001}
-        self.update_layers(t, False); self.timeline.set_playhead(t); self.update_time_label(t)
+        self.done_pauses = {q.id for q, (_a, b) in zip(pauses, pause_windows(spans), strict=True) if b <= T + 1e-6}
+        if idx is not None:
+            self.start_pause(pauses[idx], off, run=was_playing)
+        elif was_playing and self.main_player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
+            self.main_player.play()
+        self.update_layers(src, False); self.timeline.set_playhead(T); self.update_time_label(T)
 
     def update_time_label(self, t):
         txt = fmt_time(t)
         if not self.ed_time.hasFocus() and self.ed_time.text() != txt: self.ed_time.setText(txt)
-        tot = "/ " + fmt_time(self.duration())
+        total = self.out_duration()
+        tot = "/ " + fmt_time(total)
         if self.lbl_total.text() != tot: self.lbl_total.setText(tot)
-        if not self._slider_scrubbing and self.duration() > 0:
+        if not self._slider_scrubbing and total > 0:
             self.seek_slider.blockSignals(True)
-            self.seek_slider.setValue(int(max(0.0, min(1.0, t / self.duration())) * 1000))
+            self.seek_slider.setValue(int(max(0.0, min(1.0, t / total)) * 1000))
             self.seek_slider.blockSignals(False)
 
     def goto_time(self):
         t = parse_time(self.ed_time.text())
         if t is None or not self.info:
-            self.statusBar().showMessage("Невірний час. Приклади: 12.5 · 1:23", 4000); self.update_time_label(self.cur_time()); return
-        if t > self.info.duration: t = self.info.duration
+            self.statusBar().showMessage("Невірний час. Приклади: 12.5 · 1:23", 4000); self.update_time_label(self.cur_out_time()); return
+        t = min(t, self.out_duration())
         self.ed_time.clearFocus(); self.seek(t)
 
     def tick(self):
@@ -166,35 +221,45 @@ class PlaybackMixin:
         playing = self.main_player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         pos = self.cur_time()
         if playing and not self.pause_ctx:
-            for p in sorted((p for p in self.project.placements if p.mode == PAUSE), key=lambda p: p.start):
+            for p in sorted(self.playable_pauses(), key=lambda p: p.start):
                 if p.id in self.done_pauses: continue
                 if pos >= p.start:
-                    if pos - p.start < 0.4 and self.profile_of(p.profile_id): self.start_pause(p); pos = p.start; break
+                    if pos - p.start < 0.4: self.start_pause(p); pos = p.start; break
                     self.done_pauses.add(p.id)
-        busy = playing or bool(self.pause_ctx)
+        busy = playing or (self.pause_ctx is not None and self._pause_running)
         sig = (round(pos * 25), self.selected_id, self.current_profile_id, len(self.project.placements), busy)
         if busy or sig != self._sig:
             self._sig = sig
             self.update_layers(pos, busy)
             if not self.timeline._scrubbing:
-                self.timeline.set_playhead(pos); self.update_time_label(pos)
+                out = self.cur_out_time()
+                self.timeline.set_playhead(out); self.update_time_label(out)
         self._update_pause_badge()
 
-    def start_pause(self, p):
+    def start_pause(self, p, offset: float = 0.0, run: bool = True):
+        """Відео стоїть на кадрі Pause, плашка йде з `offset` с. run=False — стоїть і плашка (seek без відтворення)."""
         self.main_player.pause(); self.main_player.setPosition(int(p.start * 1000))
-        self.pause_ctx = p; self.done_pauses.add(p.id); self.pause_clock.start()
-        layer = self.layer_for(p); layer.player.setPosition(int(getattr(self.profile_of(p.profile_id), "trim_start", 0.0) * 1000))
-        self.pause_timer.start(int(p.duration * 1000))
+        offset = max(0.0, min(offset, p.duration))
+        self.pause_ctx = p; self.done_pauses.add(p.id)
+        self._pause_off, self._pause_running = offset, run
+        self.pause_clock.start()
+        prof = self.profile_of(p.profile_id)
+        layer = self.layer_for(p)
+        layer.player.setPosition(int((getattr(prof, "trim_start", 0.0) + offset * (getattr(prof, "speed", 1.0) or 1.0)) * 1000))
+        layer.last_local = -1.0
+        if run:
+            self.pause_timer.start(int((p.duration - offset) * 1000))
 
     def end_pause(self):
         if not self.pause_ctx: return
-        p = self.pause_ctx; self.pause_ctx = None
+        p = self.pause_ctx; self.pause_ctx = None; self._pause_running = False; self._pause_off = 0.0
         lay = self.layers.get(p.profile_id)
         if lay: lay.hide()
         self.main_player.play()
 
     def stop_pause(self):
         self.pause_timer.stop()
+        self._pause_running, self._pause_off = False, 0.0
         if self.pause_ctx:
             lay = self.layers.get(self.pause_ctx.profile_id)
             if lay: lay.hide()
@@ -217,7 +282,7 @@ class PlaybackMixin:
         shift = 0.0
         for q in pauses:
             if q is self.pause_ctx:
-                shift += min(q.duration, self.pause_clock.elapsed() / 1000.0)
+                shift += self._pause_local()
             elif q.id in self.done_pauses:
                 shift += q.duration
         return shift
@@ -232,8 +297,7 @@ class PlaybackMixin:
             self.layers.pop(k).dispose()
 
         # Overlay живе у ВИХІДНОМУ часі (паузи зсувають його, як в експорті): local = out(now) - out(start)
-        pauses = [q for q in self.project.placements if q.mode == PAUSE and q.duration > 0
-                  and (pr_ := self.profile_of(q.profile_id)) is not None and os.path.exists(pr_.path)]
+        pauses = self.playable_pauses()
         pause_spans = [(q.start, q.duration) for q in pauses]
         out_now = pos + self._output_shift_now(pauses)
 
@@ -243,8 +307,8 @@ class PlaybackMixin:
             if not prof or not os.path.exists(prof.path): continue
             if p.mode == PAUSE:
                 active = self.pause_ctx is p
-                local = self.pause_clock.elapsed() / 1000.0 if active else 0.0
-                near = (not playing) and p.start <= pos < p.start + 0.05
+                local = self._pause_local() if active else 0.0
+                near = (not playing) and p.start <= pos < p.start + 0.05 and p.id not in self.done_pauses
             else:
                 win_a, win_b = visible_window(output_time(p.start, pause_spans), p.duration)
                 local = out_now - win_a; active = win_a <= out_now < win_b; near = False
@@ -321,7 +385,7 @@ class PlaybackMixin:
     def _on_slider_released(self):
         self._slider_scrubbing = False
         if self.info:
-            self.seek((self.seek_slider.value() / 1000.0) * self.duration(), throttle=False)
+            self.seek((self.seek_slider.value() / 1000.0) * self.out_duration(), throttle=False)
 
 
     def _request_strip(self, path):
@@ -347,7 +411,7 @@ class PlaybackMixin:
         if not p:
             if self.pause_badge.isVisible(): self.pause_badge.hide()
             return
-        local = min(p.duration, self.pause_clock.elapsed() / 1000.0)
+        local = self._pause_local()
         self.pause_badge.setText(f"PAUSE · {local:.1f} / {p.duration:.1f} с")
         self.pause_badge.adjustSize()
         if not self.pause_badge.isVisible():
@@ -356,8 +420,11 @@ class PlaybackMixin:
     def jump_placement(self, direction: int):
         """До попередньої / наступної плашки на таймлайні."""
         if not self.info or not self.project.placements: return
-        t = self.cur_time()
-        starts = sorted({round(p.start, 3) for p in self.project.placements})
+        t = self.cur_out_time()
+        pauses = self.playable_pauses(); spans = [(q.start, q.duration) for q in pauses]
+        wins = {q.id: w for q, w in zip(pauses, pause_windows(spans), strict=True)}
+        starts = sorted({round(wins[p.id][0] if p.id in wins else output_time(p.start, spans), 3)
+                         for p in self.project.placements})
         if direction > 0:
             nxt = [s for s in starts if s > t + 0.05]
             target = nxt[0] if nxt else None

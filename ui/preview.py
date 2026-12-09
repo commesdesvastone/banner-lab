@@ -480,12 +480,16 @@ class PreviewView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+    def banner_at(self, pos) -> bool:
+        """Чи є під точкою видима плашка (навіть якщо зверху лежить безпечна зона, напрямні, затемнення)."""
+        return any(isinstance(it, BannerItem) and it.isVisible() for it in self.items(pos))
+
     def mousePressEvent(self, e):
-        item = self.itemAt(e.pos())
-        if item is not None and isinstance(item, BannerItem):
-            super().mousePressEvent(e)
-            return
+        on_banner = self.banner_at(e.pos())
         super().mousePressEvent(e)
+        grab = self.scene().mouseGrabberItem() if self.scene() is not None else None
+        if on_banner or isinstance(grab, BannerItem):
+            return                     # клік / перетягування плашки лише вибирає й рухає її — без play/pause
         if e.button() == Qt.MouseButton.LeftButton:
             self.backgroundClicked.emit()
 

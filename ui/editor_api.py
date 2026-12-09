@@ -52,6 +52,10 @@ class EditorContext:
     def placement_by_id(self, pid):
         return self._win.placement_by_id(pid)
 
+    def playable_pauses(self) -> list:
+        """Pause, що будуть у готовому відео (є файл плашки), — для часу готового ролика на таймлайні."""
+        return self._win.playable_pauses()
+
     def profile_of(self, profile_id):
         return self._win.profile_of(profile_id)
 

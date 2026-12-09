@@ -1,9 +1,14 @@
-"""Timeline: сучасний таймлайн із плавним скрабінгом та магнітним притягуванням країв плашок і відео."""
+"""Timeline: сучасний таймлайн із плавним скрабінгом та магнітним притягуванням країв плашок і відео.
+
+Лінійка й усі x — у часі ГОТОВОГО ролика: на кожній Pause доріжка відео розрізається, між шматками —
+«застиглий кадр» на всю тривалість паузи (core/timing.py: output_segments / pause_windows / source_at).
+Моделі (Placement.start) лишаються в часі джерела; перетворення — лише тут, через core/timing.py."""
 from PySide6.QtCore import Qt, Signal, QRectF, QRect, QPointF
-from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QPolygonF, QPixmap, QPainterPath
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QPolygonF, QPixmap, QPainterPath, QBrush
 from PySide6.QtWidgets import QWidget, QMenu
 from core.models import PAUSE
-from core.timing import latest_start, overlaps, tail_guard_start
+from core.timing import (latest_start, output_duration, output_segments, output_time, overlaps, pause_windows,
+                         source_at, tail_guard_start)
 
 LEFT, EDGE = 84, 7          # LEFT: колонка з назвами доріжок (Відео / Pause / Overlay)
 C_PAUSE = (QColor("#ff4777"), QColor("#d91b4c"))
@@ -43,6 +48,7 @@ class TimelineWidget(QWidget):
         self._snap_t = None
         self._strip = None           # QPixmap: смуга кадрів відео
         self._band = None            # рамка вибору: dict(p0, p1, base, active)
+        self._om = None              # кеш відображення часу джерела ↔ часу готового ролика
         self._apply_metrics()
         self.setMouseTracking(True)
 
@@ -62,12 +68,46 @@ class TimelineWidget(QWidget):
 
     # --- геометрія ---
     @property
-    def duration(self): return self.ctx.info.duration if self.ctx.info else 60.0
+    def src_duration(self): return self.ctx.info.duration if self.ctx.info else 60.0
+    @property
+    def duration(self):
+        """Довжина готового ролика (відео + усі Pause) — довжина лінійки."""
+        return self._omap()["total"]
     def x_of(self, t): return LEFT + t * self.pps
     def t_of(self, x): return max(0.0, (x - LEFT) / self.pps)
 
+    # --- час джерела ↔ час готового ролика ---
+    def _omap(self) -> dict:
+        pls = self.ctx.project.placements
+        sig = (self.src_duration, tuple((p.id, p.start, p.duration, p.mode, p.profile_id) for p in pls))
+        if self._om is not None and self._om[0] == sig:
+            return self._om[1]
+        pauses = list(self.ctx.playable_pauses()) if self.ctx.info else []
+        spans = [(q.start, q.duration) for q in pauses]
+        m = dict(spans=spans, pids=[q.id for q in pauses], wins=pause_windows(spans),
+                 segs=output_segments(self.src_duration, spans),
+                 total=output_duration(self.src_duration, spans))
+        m["idx"] = {pid: i for i, pid in enumerate(m["pids"])}
+        self._om = (sig, m)
+        return m
+
+    def out_start(self, p) -> float:
+        """Початок появи у вихідному часі: Pause — початок її застиглого кадру; Overlay — як в експорті."""
+        m = self._omap(); i = m["idx"].get(p.id)
+        return m["wins"][i][0] if i is not None else output_time(p.start, m["spans"])
+
+    def _src_for(self, p, out_t: float, exclude=()) -> float:
+        """Куди в часі джерела стає поява, щоб її початок був у вихідному out_t (exclude — ті, що рухаються разом)."""
+        m = self._omap()
+        spans = [sp for pid, sp in zip(m["pids"], m["spans"], strict=True) if pid != p.id and pid not in exclude]
+        src, idx, off = source_at(out_t, spans)
+        if idx is not None and p.mode == PAUSE:        # усередині чужої паузи — до неї або одразу після
+            s, d = spans[idx]
+            src = s - 0.01 if off < d / 2 else s + 0.01
+        return max(0.0, src)
+
     def layout_lanes(self):
-        sig = tuple((p.id, p.start, p.duration) for p in self.ctx.project.placements)
+        sig = tuple((p.id, p.start, p.duration, p.mode) for p in self.ctx.project.placements)
         if getattr(self, "_sig", None) == sig: return self._lanes
         self._sig, self._lanes = sig, self._compute_lanes()
         return self._lanes
@@ -78,13 +118,14 @@ class TimelineWidget(QWidget):
         self._lane_titles = {}
         for mode_is_pause in (True, False):
             lanes_end = []
-            items = sorted((p for p in self.ctx.project.placements if (p.mode == PAUSE) == mode_is_pause), key=lambda p: p.start)
-            for p in items:
+            items = sorted(((self.out_start(p), p) for p in self.ctx.project.placements if (p.mode == PAUSE) == mode_is_pause),
+                           key=lambda x: x[0])
+            for o, p in items:
                 for i, e in enumerate(lanes_end):
-                    if e <= p.start + 1e-6:
-                        lanes_end[i] = p.start + p.duration; res.append((p, base + i)); break
+                    if e <= o + 1e-6:
+                        lanes_end[i] = o + p.duration; res.append((p, base + i)); break
                 else:
-                    lanes_end.append(p.start + p.duration); res.append((p, base + len(lanes_end) - 1))
+                    lanes_end.append(o + p.duration); res.append((p, base + len(lanes_end) - 1))
             if items or mode_is_pause:
                 self._lane_titles[base] = "Pause" if mode_is_pause else "Overlay"
             base += max(1, len(lanes_end)) if items or mode_is_pause else 0
@@ -92,7 +133,7 @@ class TimelineWidget(QWidget):
 
     def rect_of(self, p, lane):
         w = max(12.0, p.duration * self.pps)
-        return QRectF(self.x_of(p.start), self.lane_y + lane * (self.lane_h + self.gap), w, self.lane_h)
+        return QRectF(self.x_of(self.out_start(p)), self.lane_y + lane * (self.lane_h + self.gap), w, self.lane_h)
 
     def set_strip(self, png_path):
         """Смуга кадрів для доріжки відео (None — прибрати)."""
@@ -101,6 +142,7 @@ class TimelineWidget(QWidget):
         self.update()
 
     def refresh(self):
+        self._om = None
         lanes = max([l for _, l in self.layout_lanes()] + [1]) + 1
         h = self.lane_y + lanes * (self.lane_h + self.gap) + 8
         self.setMinimumSize(int(LEFT + (self.duration + 30) * self.pps), h)
@@ -121,8 +163,9 @@ class TimelineWidget(QWidget):
         for o in self.ctx.project.placements:
             if o.id == exclude_id:
                 continue
-            targets.append(o.start)
-            targets.append(o.start + o.duration)
+            a = self.out_start(o)
+            targets.append(a)
+            targets.append(a + o.duration)
         return targets
 
     def _snap_point(self, t: float, targets: list[float]) -> tuple[float, float | None]:
@@ -144,8 +187,9 @@ class TimelineWidget(QWidget):
             return t
         targets = [0.0, self.duration]
         for o in self.ctx.project.placements:
-            targets.append(o.start)
-            targets.append(o.start + o.duration)
+            a = self.out_start(o)
+            targets.append(a)
+            targets.append(a + o.duration)
         snapped_t, sn = self._snap_point(t, targets)
         self._snap_t = sn
         return max(0.0, min(snapped_t, self.duration))
@@ -170,20 +214,22 @@ class TimelineWidget(QWidget):
                 g.drawText(int(x) + 4, 12, fmt_time(t))
             t += step
 
-        # відео-доріжка
-        vr = QRectF(self.x_of(0), self.video_y, self.duration * self.pps, self.video_h)
-        gr = QLinearGradient(vr.topLeft(), vr.bottomLeft()); gr.setColorAt(0, QColor("#20212a")); gr.setColorAt(1, QColor("#171820"))
-        g.setBrush(gr); g.setPen(QPen(QColor("#30323f"), 1)); g.drawRoundedRect(vr, 7, 7)
-        if self._strip is not None and self.ctx.info:
-            clip = QPainterPath(); clip.addRoundedRect(vr, 7, 7)
-            g.save(); g.setClipPath(clip); g.setOpacity(0.55)
-            g.drawPixmap(vr, self._strip, QRectF(self._strip.rect()))
-            g.setOpacity(1.0)
-            shade = QLinearGradient(vr.topLeft(), vr.topRight())
-            shade.setColorAt(0, QColor(14, 14, 18, 230)); shade.setColorAt(0.35, QColor(14, 14, 18, 60)); shade.setColorAt(1, QColor(14, 14, 18, 0))
-            g.fillRect(vr, shade); g.restore()
-        g.setPen(QColor("#d4dcff")); name = self.ctx.project.video_path.replace("\\", "/").split("/")[-1] or "Перетягніть відео сюди або натисніть «Відео»"
-        g.drawText(vr.adjusted(10, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
+        # відео-доріжка у вихідному часі: шматки відео й застиглі кадри Pause між ними
+        m = self._omap()
+        first_vr = None
+        for sg in m["segs"]:
+            vr = QRectF(self.x_of(sg.out_a), self.video_y, max(2.0, (sg.out_b - sg.out_a) * self.pps), self.video_h)
+            if sg.kind == "video":
+                self._paint_video_seg(g, vr, sg)
+                if first_vr is None: first_vr = vr
+            else:
+                self._paint_frozen_seg(g, vr, sg)
+            # на лінійці — рожева смужка там, де стоїть пауза
+            if sg.kind == "frozen":
+                g.fillRect(QRectF(vr.left(), self.ruler - 3, vr.width(), 3), QColor(255, 71, 119, 170))
+        if first_vr is not None:
+            g.setPen(QColor("#d4dcff")); name = self.ctx.project.video_path.replace("\\", "/").split("/")[-1] or "Перетягніть відео сюди або натисніть «Відео»"
+            g.drawText(first_vr.adjusted(10, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
 
         # колонка з назвами доріжок (прилипає до лівого краю видимої області)
         # видима ліва межа (у прокрутці), а не межа області перемальовування: під час відтворення перемальовується
@@ -228,6 +274,45 @@ class TimelineWidget(QWidget):
         g.setPen(QPen(QColor("#ffffff"), 2)); g.drawLine(int(x), 8, int(x), self.height())
         g.setBrush(QColor("#ffffff")); g.setPen(Qt.PenStyle.NoPen)
         g.drawPolygon(QPolygonF([QPointF(x - 6, 0), QPointF(x + 6, 0), QPointF(x, 10)]))
+
+    def _paint_video_seg(self, g, vr, sg):
+        gr = QLinearGradient(vr.topLeft(), vr.bottomLeft()); gr.setColorAt(0, QColor("#20212a")); gr.setColorAt(1, QColor("#171820"))
+        g.setBrush(gr); g.setPen(QPen(QColor("#30323f"), 1)); g.drawRoundedRect(vr, 7, 7)
+        if self._strip is not None and self.ctx.info:
+            sd = max(0.01, self.src_duration); sw = self._strip.width()
+            src = QRectF(sg.src_a / sd * sw, 0, (sg.out_b - sg.out_a) / sd * sw, self._strip.height())
+            clip = QPainterPath(); clip.addRoundedRect(vr, 7, 7)
+            g.save(); g.setClipPath(clip); g.setOpacity(0.55)
+            g.drawPixmap(vr, self._strip, src)
+            g.setOpacity(1.0)
+            if sg.out_a <= 1e-6:
+                shade = QLinearGradient(vr.topLeft(), vr.topRight())
+                shade.setColorAt(0, QColor(14, 14, 18, 230)); shade.setColorAt(0.35, QColor(14, 14, 18, 60)); shade.setColorAt(1, QColor(14, 14, 18, 0))
+                g.fillRect(vr, shade)
+            g.restore()
+
+    def _paint_frozen_seg(self, g, vr, sg):
+        """Застиглий кадр Pause: тьмяний кадр моменту паузи, рожеве штрихування, підпис тривалості."""
+        clip = QPainterPath(); clip.addRoundedRect(vr, 5, 5)
+        g.save(); g.setClipPath(clip)
+        g.fillRect(vr, QColor("#1a1016"))
+        info = self.ctx.info
+        if self._strip is not None and info and info.height:
+            sh = self._strip.height(); tw = max(1.0, sh * info.width / info.height)
+            sx = min(max(0.0, sg.src_a / max(0.01, self.src_duration) * self._strip.width() - tw / 2), self._strip.width() - tw)
+            src = QRectF(max(0.0, sx), 0, tw, sh)
+            w = self.video_h * info.width / info.height
+            g.setOpacity(0.35); x = vr.left()
+            while x < vr.right():
+                g.drawPixmap(QRectF(x, vr.top(), w, vr.height()), self._strip, src); x += w
+            g.setOpacity(1.0)
+        g.fillRect(vr, QBrush(QColor(255, 71, 119, 110), Qt.BrushStyle.BDiagPattern))
+        g.restore()
+        g.setBrush(Qt.BrushStyle.NoBrush); g.setPen(QPen(QColor(255, 71, 119, 200), 1, Qt.PenStyle.DashLine))
+        g.drawRoundedRect(vr.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5)
+        if vr.width() > 40:
+            g.setPen(QColor("#ffd0dc"))
+            g.drawText(vr, Qt.AlignmentFlag.AlignCenter, f"⏸ {sg.out_b - sg.out_a:.1f} с")
 
     # --- миша ---
     def _near_playhead(self, pos) -> bool:
@@ -318,7 +403,8 @@ class TimelineWidget(QWidget):
                 self.multiSelectRequested.emit(cur, p.id)
             else:
                 self.selectionChanged.emit(p.id)
-            self.drag = dict(id=p.id, zone=zone, x0=pos.x(), start=p.start, dur=p.duration, group=group)
+            self.drag = dict(id=p.id, zone=zone, x0=pos.x(), start=p.start, dur=p.duration, group=group,
+                             out0=self.out_start(p))
         elif pos.y() >= self.lane_y - self.gap:        # порожнє місце на доріжках плашок — рамка вибору
             if not ctrl:
                 self.selectionChanged.emit(None)
@@ -354,14 +440,16 @@ class TimelineWidget(QWidget):
             self._snap_t = None
 
             if d["zone"] == "move":
-                raw_s = max(0.0, d["start"] + dt)
+                raw_o = max(0.0, d["out0"] + dt)          # тягнемо у вихідному часі, модель — у часі джерела
                 if targets:
-                    s1, sn1 = self._snap_point(raw_s, targets)
-                    s2, sn2 = self._snap_point(raw_s + d["dur"], targets)
-                    if sn1 is not None and (sn2 is None or abs(raw_s - sn1) <= abs((raw_s + d["dur"]) - sn2)):
-                        raw_s = s1; self._snap_t = sn1
+                    s1, sn1 = self._snap_point(raw_o, targets)
+                    s2, sn2 = self._snap_point(raw_o + d["dur"], targets)
+                    if sn1 is not None and (sn2 is None or abs(raw_o - sn1) <= abs((raw_o + d["dur"]) - sn2)):
+                        raw_o = s1; self._snap_t = sn1
                     elif sn2 is not None:
-                        raw_s = max(0.0, s2 - d["dur"]); self._snap_t = sn2
+                        raw_o = max(0.0, s2 - d["dur"]); self._snap_t = sn2
+                ex = d.get("group") or ()             # зсув рахуємо в часі без пауз, що рухаються разом із нею
+                raw_s = max(0.0, d["start"] + self._src_for(p, raw_o, ex) - self._src_for(p, d["out0"], ex))
                 if self.ctx.info:               # Pause — не в захисний хвіст; Overlay — доіграє до кінця відео
                     raw_s = min(raw_s, latest_start(d["dur"], p.mode, self.ctx.info.duration))
                 if d.get("group"):              # усі вибрані зсуваються на той самий час у межах правил
@@ -377,22 +465,24 @@ class TimelineWidget(QWidget):
                     self.edited.emit(p.id); self.update(); return
                 p.start = round(raw_s, 2)
             elif d["zone"] == "r":
-                raw_e = max(d["start"] + 0.1, d["start"] + d["dur"] + dt)
+                o_e = max(d["out0"] + 0.1, d["out0"] + d["dur"] + dt)
                 if targets:
-                    raw_e, self._snap_t = self._snap_point(raw_e, targets)
-                    raw_e = max(d["start"] + 0.1, raw_e)
+                    o_e, self._snap_t = self._snap_point(o_e, targets)
+                    o_e = max(d["out0"] + 0.1, o_e)
+                raw_e = d["start"] + (o_e - d["out0"])     # тривалість однакова в обох часах
                 if self.ctx.info and p.mode != PAUSE:     # Overlay не довший за решту відео
                     raw_e = min(raw_e, max(d["start"] + 0.1, self.ctx.info.duration))
                 elif self.ctx.info:                       # Pause закінчується до захисного хвоста
                     raw_e = min(raw_e, max(d["start"] + 0.1, tail_guard_start(self.ctx.info.duration)))
                 p.duration = round(raw_e - d["start"], 2)
             else:
-                end = d["start"] + d["dur"]
-                raw_s = min(max(0.0, d["start"] + dt), end - 0.1)
+                end_o = d["out0"] + d["dur"]               # правий край стоїть на місці (вихідний час)
+                raw_o = min(max(0.0, d["out0"] + dt), end_o - 0.1)
                 if targets:
-                    raw_s, self._snap_t = self._snap_point(raw_s, targets)
-                    raw_s = min(max(0.0, raw_s), end - 0.1)
-                p.start, p.duration = round(raw_s, 2), round(end - raw_s, 2)
+                    raw_o, self._snap_t = self._snap_point(raw_o, targets)
+                    raw_o = min(max(0.0, raw_o), end_o - 0.1)
+                p.start = round(self._src_for(p, raw_o), 2)
+                p.duration = round(max(0.1, end_o - self.out_start(p)), 2)
 
             self.edited.emit(p.id); self.update(); return
         if self._near_playhead(pos):

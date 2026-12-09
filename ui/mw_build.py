@@ -256,7 +256,7 @@ class BuildMixin:
 
         self.seek_slider = QSlider(Qt.Orientation.Horizontal, self._hidden); self.seek_slider.setRange(0, 1000)
         self.seek_slider.sliderPressed.connect(lambda: setattr(self, "_slider_scrubbing", True))
-        self.seek_slider.sliderMoved.connect(lambda v: self.seek((v / 1000.0) * self.duration(), throttle=True) if self.info else None)
+        self.seek_slider.sliderMoved.connect(lambda v: self.seek((v / 1000.0) * self.out_duration(), throttle=True) if self.info else None)
         self.seek_slider.sliderReleased.connect(self._on_slider_released)
 
         self.ctrl_row = QWidget(); self.ctrl_row.setObjectName("ctrl_row"); self.ctrl_row.setFixedHeight(40)
