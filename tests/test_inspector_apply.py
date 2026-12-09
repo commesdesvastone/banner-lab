@@ -40,6 +40,7 @@ def wait(n=8):
 
 
 w = MainWindow(); w.resize(1400, 900); w.show(); wait()
+w._settings["auto_banner"] = False      # автоплашка — tests/test_auto_banner.py
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
 p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 2.0, 2.0, 3.0, 2.0

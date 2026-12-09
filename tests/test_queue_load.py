@@ -90,6 +90,7 @@ import ui.dialogs as D
 D.show_notice = lambda *a, **k: print("NOTICE", a[1:3])
 from ui.main_window import MainWindow
 w = MainWindow(); w.resize(1400, 900); w.show(); app.processEvents()
+w._settings["auto_banner"] = False      # автоплашка — tests/test_auto_banner.py
 
 t0 = time.perf_counter()
 w.set_video_queue(files)

@@ -311,50 +311,23 @@ class ProjectMixin:
             return 0
         batch = len(self._video_queue) > 1
         paths = list(self._video_queue) if batch else [self.orig_video]
-        new_map: dict = {}
-        added = 0
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import Qt as _Qt
         if batch:
             self.statusBar().showMessage(f"Розставляю «{p.name}» на {len(paths)} відео…")
             QApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
         try:
-            for path in paths:
-                cur = path == self.orig_video
-                try:
-                    dur = self.info.duration if cur else self._video_duration(path)
-                    pls = fill_profile_on_video(p, path, dur, silence=self._get_silence_points)
-                except Exception:
-                    _log.warning("Не вдалося розставити плашку на %s", path, exc_info=True)
-                    continue
-                if not pls:
-                    continue
-                base = self.project.placements if cur else self._queue_placements.get(path, [])
-                if p.auto_replace:
-                    base = [x for x in base if x.profile_id != p.id]
-                # нові Pause не накладаються на Pause, що вже лишаються на відео (інші плашки)
-                kept = [(x.start, x.duration) for x in base if x.mode == PAUSE]
-                pls = [x for x in pls if x.mode != PAUSE or not overlaps(x.start, x.duration, kept)]
-                if not pls:
-                    continue
-                new_map[path] = copy.deepcopy(base) + pls
-                added += len(pls)
+            computed = {path: self.compute_fill(p, path, self.info.duration if path == self.orig_video else None,
+                                                self._get_silence_points) for path in paths}
         finally:
             if batch:
                 QApplication.restoreOverrideCursor()
+        new_map, added = self._merge_fill(p, computed)
         if not added:
             self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
                                          f"(Pause — має закінчитися до останніх {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
             return 0
-        self.push_undo(batch=batch)
-        for path, pls in new_map.items():
-            if path == self.orig_video:
-                self.project.placements = pls
-            else:
-                self._queue_placements[path] = pls
-            self._queue_cleared.discard(path)
-        self.selected_id = None
-        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        self._apply_fill(p, new_map, batch)
         if batch:
             skipped = len(paths) - len(new_map)
             self.statusBar().showMessage(
@@ -363,6 +336,105 @@ class ProjectMixin:
         else:
             self.statusBar().showMessage(f"Додано {added} появ «{p.name}» на всю довжину відео", 4000)
         return added
+
+    @staticmethod
+    def compute_fill(p, path: str, duration: float | None, silence) -> list | None:
+        """Появи профілю p на одному відео (без Qt і без стану вікна — можна у фоновому потоці).
+        None — не вдалося (файл не читається)."""
+        try:
+            return fill_profile_on_video(p, path, duration, silence=silence)
+        except Exception:
+            _log.warning("Не вдалося розставити плашку на %s", path, exc_info=True)
+            return None
+
+    def placements_of(self, path: str) -> list:
+        return self.project.placements if path == self.orig_video else self._queue_placements.get(path, [])
+
+    def _merge_fill(self, p, computed: dict) -> tuple[dict, int]:
+        """{відео: нові появи} → {відео: усі появи після додавання}, кількість доданих.
+        Заміна попередніх появ профілю (auto_replace); нові Pause не накладаються на Pause, що лишаються."""
+        new_map: dict = {}
+        added = 0
+        for path, got in computed.items():
+            if not got:
+                continue
+            base = self.placements_of(path)
+            if p.auto_replace:
+                base = [x for x in base if x.profile_id != p.id]
+            kept = [(x.start, x.duration) for x in base if x.mode == PAUSE]
+            pls = [x for x in got if x.mode != PAUSE or not overlaps(x.start, x.duration, kept)]
+            if not pls:
+                continue
+            new_map[path] = copy.deepcopy(base) + pls
+            added += len(pls)
+        return new_map, added
+
+    def _apply_fill(self, p, new_map: dict, batch: bool):
+        """Один крок Ctrl+Z для всіх відео; профіль запам'ятовується як «остання плашка» (автоплашка)."""
+        self.push_undo(batch=batch)
+        for path, pls in new_map.items():
+            if path == self.orig_video:
+                self.project.placements = pls
+            else:
+                self._queue_placements[path] = pls
+            self._queue_cleared.discard(path)
+        self._ui_state["last_applied_profile_id"] = p.id
+        self.selected_id = None
+        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+
+    # --- автоплашка: остання використана плашка сама стає на нові відео (Налаштування → Плашки) ---
+    def last_applied_profile(self):
+        if not self._settings.get("auto_banner", True):
+            return None
+        return self.profile_of(self._ui_state.get("last_applied_profile_id"))
+
+    def auto_apply_banner(self, paths: list[str]):
+        """Нові відео (перетягування, «+», відкриття): остання плашка — на кожне, у фоні (паузи мовлення
+        шукає FFmpeg). Застосовується одним кроком Ctrl+Z і лише на відео, де досі немає жодної появи."""
+        p = self.last_applied_profile()
+        paths = [x for x in dict.fromkeys(paths) if x and x not in self._queue_cleared]
+        if not p or not paths:
+            return
+        import threading
+        import time as _t
+        self._auto_token = getattr(self, "_auto_token", 0) + 1
+        token, self._auto_banner_busy = self._auto_token, True
+        cur = self.orig_video
+        paths.sort(key=lambda x: x != cur)                # спершу відкрите відео — його видно одразу
+        cache = dict(self._silence_cache)
+
+        def silence(path):
+            if path not in cache:
+                cache[path] = find_speech_pauses(path)
+            return cache[path]
+
+        def run():
+            t0 = _t.perf_counter()
+            out = {path: self.compute_fill(p, path, None, silence) for path in paths}
+            _log.info("Автоплашка «%s»: %d відео за %.2f с", p.name, len(paths), _t.perf_counter() - t0)
+            self._auto_sig.done.emit((token, p.id, out, cache))
+        threading.Thread(target=run, name="auto-banner", daemon=True).start()
+        self.statusBar().showMessage(f"Додаю плашку «{p.name}» на {len(paths)} відео…")
+
+    def _on_auto_banner(self, res):
+        token, pid, computed, cache = res
+        self._silence_cache.update(cache)
+        if token != getattr(self, "_auto_token", 0):
+            return                                        # черга змінилась — запущено новіший підрахунок
+        self._auto_banner_busy = False
+        p = self.profile_of(pid)
+        live = set(self._video_queue) | ({self.orig_video} if self.orig_video else set())
+        # лише відео, що ще відкриті й досі порожні (користувач міг уже щось поставити чи очистити)
+        computed = {k: v for k, v in computed.items()
+                    if k in live and not self.placements_of(k) and k not in self._queue_cleared}
+        if not p or not computed:
+            self.statusBar().clearMessage(); return
+        new_map, added = self._merge_fill(p, computed)
+        if not added:
+            self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця", 5000); return
+        self._apply_fill(p, new_map, len(self._video_queue) > 1)
+        n = len(new_map)
+        self.statusBar().showMessage(f"Плашку «{p.name}» додано на {n} відео · Ctrl+Z — прибрати", 6000)
 
     def _video_duration(self, path: str) -> float:
         """Довжина відео з черги (кеш, щоб не запускати ffprobe щоразу)."""

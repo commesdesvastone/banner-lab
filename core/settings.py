@@ -25,6 +25,7 @@ DEFAULTS: dict = {
     "hw_accel": True,              # апаратне декодування й GPU-кодер
     "warn_no_banner": True,        # попередження «Ці відео будуть експортовані без плашки»
     "tail_guard_s": 15,            # Pause не ставиться в останні N с відео
+    "auto_banner": True,           # остання використана плашка сама стає на нові відео
 }
 
 
@@ -37,7 +38,7 @@ def _valid(s: dict) -> dict:
     out.update(s)
     if out.get("launch_mode") not in LAUNCH_MODES:
         out["launch_mode"] = DEFAULTS["launch_mode"]
-    for k in ("auto_update_check", "hw_accel", "warn_no_banner"):
+    for k in ("auto_update_check", "hw_accel", "warn_no_banner", "auto_banner"):
         if not isinstance(out.get(k), bool):
             out[k] = DEFAULTS[k]
     if out.get("autosave_s") not in AUTOSAVE_CHOICES or isinstance(out.get("autosave_s"), bool):

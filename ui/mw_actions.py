@@ -4,11 +4,12 @@ import copy
 import os
 import threading
 from pathlib import Path
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QFileDialog,
                                QMessageBox, QApplication)
 
 from core.store import save_ui_state
-from .dialogs import UpdateDialog, show_notice
+from .dialogs import UpdateDialog, show_notice, ask_confirm
 from .dialogs import report as _report
 from core.applog import get_logger
 
@@ -76,7 +77,87 @@ class ActionsMixin:
         if dlg._result and dlg._result.get("ok"):
             self._on_silent_update(dlg._result)
 
+    # --- експорт в один клік (кнопка «Експорт», Ctrl+E); ▾ — діалог експорту як раніше ---
+    def export_files_and_map(self):
+        """(відео, {відео: появи}, профілі автозаповнення, очищені відео) — для пачки або одного відео."""
+        files = list(self._video_queue) if len(self._video_queue) > 1 else ([self.orig_video] if self.orig_video else [])
+        qmap = copy.deepcopy(self._queue_placements)
+        if self.orig_video:
+            qmap[self.orig_video] = copy.deepcopy(self.project.placements)
+        profs = dict(self.library.profiles)
+        prof = self.cur_profile()
+        used = [profs[pid] for pid in dict.fromkeys(p.profile_id for p in self.project.placements) if pid in profs]             or ([prof] if prof and len(files) > 1 else [])          # одне відео експорт сам не заповнює
+        keep_empty = self.cleared_videos(files) if len(files) > 1 else set(files)
+        return files, qmap, used, keep_empty
+
+    def export_quick(self):
+        qe = self._quick_export
+        if qe.running():
+            if ask_confirm(self, "Експорт", "Зупинити експорт? Готові відео залишаться в папці."):
+                qe.cancel()
+            return
+        files, qmap, used, keep_empty = self.export_files_and_map()
+        if not files:
+            show_notice(self, "Експорт", "Перетягніть відео у вікно — плашка стане сама, далі «Експорт».", "info"); return
+        if getattr(self, "_auto_banner_busy", False):
+            self.statusBar().showMessage("Зачекайте: плашка ще розставляється на відео…", 3000); return
+        folder = qe.resolve_folder(self._settings, self._ui_state)
+        if not folder:
+            folder = QFileDialog.getExistingDirectory(self, "Куди зберігати готові відео", self._ui_state.get("export_folder", ""))
+            if not folder:
+                return
+        empty = qe.empty_files(files, qmap, used, keep_empty)
+        if empty and self._settings.get("warn_no_banner", True):
+            from .dialogs import confirm_no_banner_export
+            if not confirm_no_banner_export(self, [os.path.basename(f) for f in empty]):
+                return
+        self._ui_state["export_folder"] = folder; self._save_state()
+        self.stop_pause(); self.main_player.pause()
+        qe.start(files, dict(self.library.profiles), qmap, used, keep_empty, folder, self._ui_state, self.export_workers())
+
+    def export_workers(self) -> int:
+        from core.batch import default_workers
+        return int(self._ui_state.get("export_parallel", default_workers()))
+
+    def _on_quick_progress(self, text: str, frac: float):
+        self.btn_export.set_progress(text, frac)
+        if not hasattr(self, "_qe_tb"):
+            from .winnative import TaskbarProgress
+            self._qe_tb = TaskbarProgress(self)
+        self._qe_tb.set(frac)
+
+    def _on_quick_done(self, ok: int, total: int, folder: str, err: str):
+        self.btn_export.set_progress(None, 0.0)
+        if hasattr(self, "_qe_tb"):
+            self._qe_tb.clear()
+        if err == "скасовано":
+            self.statusBar().showMessage(f"Експорт скасовано: готово {ok} з {total}", 6000)
+        elif err:
+            _log.warning("Експорт: %s", err)
+            self.statusBar().showMessage(f"Готово {ok} з {total} відео · помилки: {err[:160]}", 12000)
+        else:
+            self.statusBar().showMessage(f"Готово: {ok} відео", 15000)
+            from .dialogs import play_done_chime
+            play_done_chime()
+            if self._ui_state.get("export_notify", True) and not self.isActiveWindow():
+                from .winnative import notify, flash_if_inactive
+                notify(self, "BANNER LAB — експорт", f"Готово: {ok} відео")
+                flash_if_inactive(self)
+        self._last_export_folder = folder
+        self.btn_open_out.setVisible(bool(ok and folder))
+        if ok and folder:
+            QTimer.singleShot(15000, lambda: self.btn_open_out.setVisible(False))
+
+    def open_export_folder(self):
+        f = getattr(self, "_last_export_folder", "")
+        if f and os.path.isdir(f):
+            os.startfile(f)  # noqa  (Windows)
+        self.btn_open_out.setVisible(False)
+
     def export_video(self):
+        """▾ біля «Експорт» — діалог експорту з усіма параметрами (як раніше)."""
+        if self._quick_export.running():
+            self.statusBar().showMessage("Іде експорт — дочекайтеся або зупиніть його кнопкою «Експорт»", 4000); return
         if len(self._video_queue) > 1:
             msg = QMessageBox(self)
             msg.setWindowTitle("Експорт")

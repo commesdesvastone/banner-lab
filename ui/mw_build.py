@@ -11,7 +11,7 @@ from core.models import PAUSE, OVERLAY
 from .timeline import TimelineWidget
 from core.updater import APP_VERSION
 from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_compact, ico_fullscreen
-from .common import spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, QUEUE_ICON
+from .common import spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON
 
 
 class BuildMixin:
@@ -108,8 +108,8 @@ class BuildMixin:
         self.btn_update.setToolTip(f"Перевірка оновлень (v{APP_VERSION})… Налаштування: ☰ → Налаштування…")
         self.btn_update.clicked.connect(self.open_updater)
 
-        b_exp = QPushButton("Експорт MP4"); b_exp.setIcon(ico_export("#ffffff")); b_exp.setObjectName("primary")
-        b_exp.setToolTip("Експортувати поточне відео або всю пачку (Ctrl+E)"); b_exp.clicked.connect(self.export_video)
+        b_exp = ExportButton("Експорт MP4"); b_exp.setIcon(ico_export("#ffffff"))
+        b_exp.clicked.connect(self.export_quick); b_exp.menuRequested.connect(self.export_video)
 
         self.btn_export = b_exp
         for w_ in (self.btn_undo, self.btn_redo, self.btn_proj, self.btn_update, self.btn_compact, self.btn_exit_compact, b_exp):

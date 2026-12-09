@@ -101,6 +101,7 @@ class QueueMixin:
         self._refresh_queue_ui()
         if files:
             self.load_video(files[0], placements=[])
+            self.auto_apply_banner(list(files))
 
     def open_single_video(self, path: str):
         """Одне відео (кнопка «Відео» або перетягування одного файлу): черга скидається, плашки — з чистого
@@ -111,6 +112,8 @@ class QueueMixin:
         self._queue_placements.clear(); self._queue_cleared.clear()
         self.load_video(path, placements=[])
         self._refresh_queue_ui()
+        if self.orig_video == path:
+            self.auto_apply_banner([path])
 
     def queue_context_menu(self, pos):
         it = self.queue_list.itemAt(pos)
@@ -220,8 +223,10 @@ class QueueMixin:
         if self.orig_video:
             self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
         known = {os.path.normcase(p) for p in base}
-        base += [f for f in files if os.path.normcase(f) not in known]
+        fresh = [f for f in files if os.path.normcase(f) not in known]
+        base += fresh
         self._video_queue = base
         self._queue_idx = base.index(self.orig_video) if self.orig_video in base else 0
         self._refresh_queue_ui()
         self.statusBar().showMessage(f"У черзі {len(base)} відео", 3000)
+        self.auto_apply_banner(fresh)

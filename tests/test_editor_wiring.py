@@ -26,6 +26,7 @@ D.show_notice = lambda *a, **k: print("NOTICE", a[1:3])
 from ui.main_window import MainWindow
 import ui.mw_project as mp; mp.show_notice = D.show_notice
 w = MainWindow(); w.resize(1400, 900); w.show(); app.processEvents()
+w._settings["auto_banner"] = False      # автоплашка — tests/test_auto_banner.py
 w.load_video(MAIN); app.processEvents()
 w.add_profiles_from_paths([BAN]); app.processEvents()
 from core.models import Placement, OVERLAY

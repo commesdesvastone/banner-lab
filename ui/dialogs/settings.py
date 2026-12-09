@@ -176,6 +176,11 @@ class SettingsDialog(QDialog):
                      "Плашка Pause зупиняє відео, тож у самому кінці вона зайва. Діє для автозаповнення, "
                      "ручного додавання, пачки й експорту. Overlay ставиться будь-де, якщо доіграє до кінця. "
                      "0 — без обмеження. Типово 15 с.")
+        self.k_auto_banner = QCheckBox("Автоматично накладати останню плашку")
+        self.k_auto_banner.toggled.connect(self._changed)
+        self._option(v, None, self.k_auto_banner,
+                     "Нові відео одразу отримують плашку, яку ви ставили останньою, з її налаштуваннями "
+                     "«Додати на відео». Ctrl+Z — прибрати. Інша картка (подвійний клік) замінює її.")
         v.addStretch(1)
         return w
 
@@ -219,6 +224,7 @@ class SettingsDialog(QDialog):
         self.k_hw.setChecked(bool(s.get("hw_accel", True)))
         self.k_warn.setChecked(bool(s.get("warn_no_banner", True)))
         self.s_tail.setValue(int(s.get("tail_guard_s", 15)))
+        self.k_auto_banner.setChecked(bool(s.get("auto_banner", True)))
 
     def launch_mode(self) -> str:
         return next((k for k, rb in self.launch_radios.items() if rb.isChecked()), "last")
@@ -228,7 +234,7 @@ class SettingsDialog(QDialog):
         out.update(launch_mode=self.launch_mode(), auto_update_check=self.k_update.isChecked(),
                    autosave_s=int(self.c_autosave.currentData()), export_folder=self._folder,
                    hw_accel=self.k_hw.isChecked(), warn_no_banner=self.k_warn.isChecked(),
-                   tail_guard_s=self.s_tail.value())
+                   tail_guard_s=self.s_tail.value(), auto_banner=self.k_auto_banner.isChecked())
         return out
 
     def _set_folder(self, path: str):

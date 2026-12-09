@@ -64,6 +64,7 @@ def wait(n=10):
 
 
 w = MainWindow(); w.show(); wait()
+w._settings["auto_banner"] = False          # автоплашку перевіряє tests/test_auto_banner.py
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
 p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration = False, 7.0, 7.0, 4.0

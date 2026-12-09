@@ -134,10 +134,23 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         class _ThumbSig(QObject):
             done = Signal(object, str)
         self._thumb_sig = _ThumbSig(self); self._thumb_sig.done.connect(self._on_thumb_ready)
+
+        class _AutoSig(QObject):
+            done = Signal(object)
+        self._auto_sig = _AutoSig(self); self._auto_sig.done.connect(self._on_auto_banner)
+        self._auto_banner_busy = False
         self._thumbs: dict = {}; self._thumb_pending: set = set(); self._icon_cache: dict = {}
         self._lib_save_timer = QTimer(self); self._lib_save_timer.setSingleShot(True); self._lib_save_timer.setInterval(400)
         self._lib_save_timer.timeout.connect(lambda: self.library.save())
+        from .quick_export import QuickExport
+        self._quick_export = QuickExport(self)
         self.build_ui()
+        self._quick_export.progress.connect(self._on_quick_progress)
+        self._quick_export.done.connect(self._on_quick_done)
+        from PySide6.QtWidgets import QPushButton
+        self.btn_open_out = QPushButton("Відкрити папку"); self.btn_open_out.setObjectName("ghost")
+        self.btn_open_out.clicked.connect(self.open_export_folder); self.btn_open_out.hide()
+        self.statusBar().addPermanentWidget(self.btn_open_out)
         self.timer = QTimer(self); self.timer.setInterval(33); self.timer.timeout.connect(self.tick); self.timer.start()
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, activated=self.toggle_play)
         QShortcut(QKeySequence(Qt.Key.Key_Delete), self, activated=self.delete_selected)
@@ -149,7 +162,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         QShortcut(QKeySequence("Ctrl+A"), self, activated=self.select_all_placements)
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_video)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_project)
-        QShortcut(QKeySequence("Ctrl+E"), self, activated=self.export_video)
+        QShortcut(QKeySequence("Ctrl+E"), self, activated=self.export_quick)
 
         self.refresh_profiles()
         self.refresh_all()
@@ -324,6 +337,10 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             apply_dark_titlebar(self)
 
     def closeEvent(self, e):
+        if self._quick_export.running():
+            if not ask_confirm(self, "Вихід", "Іде експорт. Зупинити його й вийти?"):
+                e.ignore(); return
+            self._quick_export.cancel(); self._quick_export.wait(8000)
         if self.dirty and not ask_confirm(self, "Вихід", "Є незбережені зміни. Вийти без збереження?"):
             e.ignore(); return
         self._lib_save_timer.stop(); self._save_state(); self.library.save()

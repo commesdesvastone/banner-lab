@@ -501,3 +501,57 @@ class DurationField(QWidget):
             self.slider.setRange(int(round(min(self.SLIDER_MIN, max_len) * 10)), int(round(max_len * 10)))  # type: ignore[operator]
             self.slider.blockSignals(False)
             self._to_slider(self.spin.value())
+
+
+class ExportButton(QWidget):
+    """Кнопка «Експорт» з двох частин: головна — експорт в один клік (під час експорту показує прогрес
+    і скасовує повторним кліком), вузька «▾» — діалог експорту з усіма параметрами."""
+    clicked = Signal()
+    menuRequested = Signal()
+
+    def __init__(self, text: str = "Експорт", parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QHBoxLayout, QPushButton
+        lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(1)
+        self.main = QPushButton(text); self.main.setObjectName("primary")
+        self.more = QPushButton("▾"); self.more.setObjectName("primary"); self.more.setFixedWidth(30)
+        self.main.setStyleSheet("QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; }")
+        self.more.setStyleSheet("QPushButton#primary { border-top-left-radius:0; border-bottom-left-radius:0; "
+                                "padding:0; }")
+        self.main.setToolTip("Експортувати всі відео в останню папку з останніми налаштуваннями (Ctrl+E)")
+        self.more.setToolTip("Параметри експорту…"); self.more.setAccessibleName("Параметри експорту")
+        self.main.clicked.connect(self.clicked); self.more.clicked.connect(self.menuRequested)
+        lay.addWidget(self.main); lay.addWidget(self.more)
+        self._idle_text = text
+        self._busy = False
+
+    def setText(self, t: str):  # як у QPushButton
+        self._idle_text = t
+        if not self._busy:
+            self.main.setText(t)
+
+    def text(self) -> str:
+        return self.main.text()
+
+    def setIcon(self, ico):
+        self.main.setIcon(ico)
+
+    def is_busy(self) -> bool:
+        return self._busy
+
+    def set_progress(self, text, frac: float):
+        """text=None — звичайний стан. Інакше — текст і заповнення кнопки на frac (0..1)."""
+        self._busy = text is not None
+        self.more.setEnabled(not self._busy)
+        if not self._busy:
+            self.main.setText(self._idle_text)
+            self.main.setStyleSheet("QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; }")
+            self.main.setToolTip("Експортувати всі відео в останню папку з останніми налаштуваннями (Ctrl+E)")
+            return
+        f = max(0.001, min(0.999, frac))
+        self.main.setText(text)
+        self.main.setToolTip("Натисніть, щоб зупинити експорт")
+        self.main.setStyleSheet(
+            "QPushButton#primary { border-top-right-radius:0; border-bottom-right-radius:0; "
+            f"background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff3d6e,stop:{f:.3f} #ff3d6e,"
+            f"stop:{f + 0.0005:.4f} #5a2333,stop:1 #5a2333); }}")

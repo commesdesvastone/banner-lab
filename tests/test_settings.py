@@ -19,9 +19,9 @@ from core.settings import (DEFAULTS, apply_core_settings, launch_compact, load_s
 tmp = os.path.join(tempfile.mkdtemp(), "settings.json")
 assert load_settings(tmp) == DEFAULTS, "файлу немає — значення за замовчуванням"
 assert DEFAULTS == {"launch_mode": "last", "auto_update_check": True, "autosave_s": 60, "export_folder": "",
-                    "hw_accel": True, "warn_no_banner": True, "tail_guard_s": 15}, "типові = поточна поведінка"
+                    "hw_accel": True, "warn_no_banner": True, "tail_guard_s": 15, "auto_banner": True}, "типові = поточна поведінка"
 full = {"launch_mode": "normal", "auto_update_check": False, "autosave_s": 300, "export_folder": "D:\\out",
-        "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 30, "future_key": 7}
+        "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 30, "auto_banner": False, "future_key": 7}
 save_settings(full, tmp)
 assert load_settings(tmp) == full, "round-trip усіх ключів, невідомі ключі зберігаються"
 with open(tmp, "w", encoding="utf-8") as fh:
