@@ -44,7 +44,11 @@ def main() -> int:
         print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)
         if not ok:
             failed.append(n)
+            tail = [ln for ln in (r.stdout + r.stderr).strip().splitlines() if not ln.startswith(" ")][-30:]
             print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
+            if os.environ.get("GITHUB_ACTIONS"):      # анотація видна на сторінці запуску навіть без входу
+                msg = "%0A".join(x.replace("%", "%25").replace("\r", "") for x in tail[-15:])
+                print(f"::error title={n}::{msg}", flush=True)
     print(f"\n{len(names + extra) - len(failed)} пройшло, {len(failed)} впало" + (f": {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0
 
