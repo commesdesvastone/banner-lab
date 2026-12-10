@@ -36,8 +36,9 @@ def main() -> int:
             r = subprocess.run([sys.executable, str(ROOT / "tests" / f"{n}.py")], cwd=ROOT, env=env,
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TEST_TIMEOUT_S)
         except subprocess.TimeoutExpired as ex:
-            out = (ex.stdout or b"") + (ex.stderr or b"")
-            text = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+            # на Windows тут бувають і str, і bytes (залежно від версії Python) — склеюємо як текст
+            text = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
+                           for x in (ex.stdout, ex.stderr) if x)
             r = subprocess.CompletedProcess(ex.cmd, 1, text + f" TIMEOUT {TEST_TIMEOUT_S} с", "")
         dt = time.perf_counter() - t0
         ok = r.returncode == 0
