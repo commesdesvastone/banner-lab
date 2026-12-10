@@ -9,6 +9,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="bl_pausetl_")
 
+
+def _fail(*exc):           # помилка → одразу код 1 (інакше Qt-вікно не дає процесу завершитись і CI висить)
+    import traceback
+    traceback.print_exception(*exc); sys.stdout.flush(); sys.stderr.flush(); os._exit(1)
+
+
+sys.excepthook = _fail
+
 # --- 1. чиста математика (core/timing.py) ---
 from core.timing import output_duration, output_segments, output_time, pause_windows, source_at
 
@@ -89,7 +97,10 @@ assert w.main_player.playbackState() != QMediaPlayer.PlaybackState.PlayingState,
 w.toggle_play(); wait(2)
 assert not w._pause_running and w.pause_ctx is pz and w._pause_local() >= 1.5, "пауза під час Pause — стоп на тому ж кадрі"
 # ще раз play → плашка доходить до кінця, відео йде далі
-w.toggle_play(); QTest.qWait(1800); wait(5)
+w.toggle_play()
+for _ in range(300):                                   # до 6 с: CI буває повільним
+    if w.pause_ctx is None: break
+    wait(2)
 assert w.pause_ctx is None and pz.id in w.done_pauses, "після паузи відео продовжується"
 w.toggle_play(); wait()
 print("[OK] play from the middle of a Pause continues the banner, video stays frozen until it ends")

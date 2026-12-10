@@ -14,6 +14,7 @@ ORDER = ["test_static", "test_imports", "test_architecture", "test_ui_construct"
          "test_applog", "test_keycache_disk", "test_export", "test_timing", "test_all", "test_updater_digest",
          "test_pipeline", "test_export_regress"]
 SLOW = {"test_pipeline", "test_export_regress"}
+TEST_TIMEOUT_S = 300
 
 
 def main() -> int:
@@ -31,8 +32,13 @@ def main() -> int:
     failed = []
     for n in names + extra:
         t0 = time.perf_counter()
-        r = subprocess.run([sys.executable, str(ROOT / "tests" / f"{n}.py")], cwd=ROOT, env=env,
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:      # тест, що завис (напр. Qt не закривається після помилки), — FAIL з виводом, а не 30 хв CI
+            r = subprocess.run([sys.executable, str(ROOT / "tests" / f"{n}.py")], cwd=ROOT, env=env,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TEST_TIMEOUT_S)
+        except subprocess.TimeoutExpired as ex:
+            out = (ex.stdout or b"") + (ex.stderr or b"")
+            text = out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+            r = subprocess.CompletedProcess(ex.cmd, 1, text + f" TIMEOUT {TEST_TIMEOUT_S} с", "")
         dt = time.perf_counter() - t0
         ok = r.returncode == 0
         print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)

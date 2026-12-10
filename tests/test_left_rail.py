@@ -8,6 +8,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="bl_rail_")
+
+
+def _fail(*exc):           # помилка → одразу код 1 (інакше Qt-вікно не дає процесу завершитись і CI висить)
+    import traceback
+    traceback.print_exception(*exc); sys.stdout.flush(); sys.stderr.flush(); os._exit(1)
+
+
+sys.excepthook = _fail
 from core.probe import find_tool
 FF = find_tool("ffmpeg")
 TMP = tempfile.mkdtemp(prefix="bl_rail_media_")
@@ -25,9 +33,11 @@ w = MainWindow(); w.resize(1300, 850); w.show(); app.processEvents()
 w._settings["auto_banner"] = False
 w.load_video(MAIN); w.add_profiles_from_paths([B1, B2]); app.processEvents()
 ids = list(w.library.profiles)
+from PySide6.QtGui import QShortcut, QKeySequence
+ctrl_b = next(sc for sc in w.findChildren(QShortcut) if sc.key() == QKeySequence("Ctrl+B"))   # без фокусу вікна (CI)
 
 assert not w._left_collapsed and w.left_panel.isVisible() and not w.left_rail.isVisible()
-QTest.keyClick(w, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier); app.processEvents()
+ctrl_b.activated.emit(); app.processEvents()
 assert w._left_collapsed and w.left_rail.isVisible() and not w.left_panel.isVisible(), "Ctrl+B згортає"
 assert w.left_card.width() == 56, w.left_card.width()
 assert load_ui_state().get("left_collapsed") is True, "стан пам'ятається"
@@ -43,7 +53,7 @@ assert w.current_profile_id == target, "клік по мініатюрі виб�
 assert "1" in w.btn_rail_videos.text() and w.btn_rail_new.isVisible()
 w.btn_rail_videos.click(); app.processEvents()
 assert not w._left_collapsed and w.left_stack.currentIndex() == 1, "значок відео розгортає список відео"
-QTest.keyClick(w, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier); app.processEvents()
+ctrl_b.activated.emit(); app.processEvents()
 w.btn_left_expand.click(); app.processEvents()
 assert not w._left_collapsed and w.left_card.width() == 190 and load_ui_state().get("left_collapsed") is False
 print("[OK] left column collapses to a 56 px rail (Ctrl+B): thumbnails select, +, video badge, state remembered")
