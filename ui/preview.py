@@ -249,8 +249,20 @@ class BannerItem(QGraphicsPixmapItem):
         e.accept()
 
 
-class _StillSignal(QObject):
-    ready = Signal(object, object)       # (підпис, кадр RGBA або None) з фонового потоку
+class _StillBus(QObject):
+    """Один довгоживучий об'єкт для кадрів із фонових потоків: шар може бути знищений, поки FFmpeg рахує,
+    а сигнал не можна слати через уже видалений QObject (на CI це падіння процесу)."""
+    ready = Signal(object, object, object)       # (id шару, підпис, кадр RGBA або None)
+
+
+_STILL_BUS: _StillBus | None = None
+
+
+def still_bus() -> _StillBus:
+    global _STILL_BUS
+    if _STILL_BUS is None:
+        _STILL_BUS = _StillBus()
+    return _STILL_BUS
 
 
 class BannerLayer:
@@ -260,8 +272,8 @@ class BannerLayer:
         self.raw_rgb = None; self.visible = False; self.last_op = -1.0; self.last_local = -9.0
         self._last_t = 0.0
         self._still_pm: dict[tuple, QPixmap] = {}     # окремі кадри FFmpeg (підпис → pixmap)
-        self._still_want = None; self._still_busy = False
-        self._still_sig = _StillSignal(); self._still_sig.ready.connect(self._on_still)
+        self._still_want = None; self._still_busy = False; self._disposed = False
+        still_bus().ready.connect(self._on_still_any)
         self.clip = None; self.clip_key = None
         self._want_key = None        # ключ кадрів для поточних налаштувань (можуть ще готуватись)
         self._clip_pm: dict[int, QPixmap] = {}
@@ -412,6 +424,8 @@ class BannerLayer:
             return
         self._still_busy = True
 
+        bus, token = still_bus(), id(self)
+
         def work(s=sig):
             from core.keycache import key_still
             try:
@@ -419,10 +433,14 @@ class BannerLayer:
             except Exception:
                 arr = None
             try:
-                self._still_sig.ready.emit(s, arr)
+                bus.ready.emit(token, s, arr)
             except RuntimeError:
-                pass                        # шар уже знищено
+                pass                        # програма вже закривається
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_still_any(self, token, sig, arr):
+        if token == id(self) and not self._disposed:
+            self._on_still(sig, arr)
 
     def _on_still(self, sig, arr):
         self._still_busy = False
@@ -503,8 +521,11 @@ class BannerLayer:
         return min(pos, dur - 1) if dur > 0 else pos
 
     def dispose(self):
+        self._disposed = True
         self._still_pm.clear(); self._clip_pm.clear(); self.clip = None
         try: clip_cache().ready.disconnect(self._on_clip_ready)
+        except (RuntimeError, TypeError): pass
+        try: still_bus().ready.disconnect(self._on_still_any)
         except (RuntimeError, TypeError): pass
         self.player.stop(); self.ctx.scene.removeItem(self.item)
 

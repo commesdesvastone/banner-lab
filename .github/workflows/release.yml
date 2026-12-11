@@ -29,7 +29,14 @@ jobs:
       - name: Download FFmpeg
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ff.zip
+          # gyan.dev буває недоступний (503) — кілька спроб, потім дзеркало на GitHub (BtbN)
+          $urls = @("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+                    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip")
+          $ok = $false
+          foreach ($u in $urls) { for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+            try { Invoke-WebRequest $u -OutFile ff.zip -MaximumRedirection 10; $ok = $true; Write-Host "FFmpeg: $u" }
+            catch { Write-Host "Спроба $i ($u): $_"; Start-Sleep -Seconds (10 * $i) } } ; if ($ok) { break } }
+          if (-not $ok) { throw "FFmpeg не завантажено" }
           Expand-Archive ff.zip -DestinationPath ffx
           New-Item -ItemType Directory -Force bin | Out-Null
           Get-ChildItem ffx -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination bin

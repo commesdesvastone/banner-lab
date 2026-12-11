@@ -45,7 +45,10 @@ def main() -> int:
         print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)
         if not ok:
             failed.append(n)
-            tail = [ln for ln in (r.stdout + r.stderr).strip().splitlines() if not ln.startswith(" ")][-30:]
+            # шум FFmpeg/Qt Multimedia («[h264 @ …]», «Input #0…») ховає справжню причину — без нього
+            noise = ("[", "Input #", "  Stream", "  Metadata", "  Duration")
+            tail = [ln for ln in (r.stdout + r.stderr).strip().splitlines()
+                    if ln.strip() and not ln.startswith(noise)][-29:] + [f"код виходу {r.returncode}"]
             print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
             if os.environ.get("GITHUB_ACTIONS"):      # анотація видна на сторінці запуску навіть без входу
                 msg = "%0A".join(x.replace("%", "%25").replace("\r", "") for x in tail[-15:])
