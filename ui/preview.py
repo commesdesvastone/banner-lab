@@ -1,9 +1,8 @@
-"""Прев'ю: основне відео + шари банерів з Chroma Key у реальному часі (кешований numpy + FastTransformation)."""
+"""Прев'ю: основне відео + шари банерів; ключ плашок рахує FFmpeg тим самим ланцюжком, що й експорт."""
 from PySide6.QtCore import Qt, QUrl, QRectF, QPointF, QTimer
 from PySide6.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QPainterPath, QBrush
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsView, QWidget
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
-from core.chroma import apply_key
 import os
 import threading
 from PySide6.QtCore import QObject, Signal
@@ -250,14 +249,19 @@ class BannerItem(QGraphicsPixmapItem):
         e.accept()
 
 
+class _StillSignal(QObject):
+    ready = Signal(object, object)       # (підпис, кадр RGBA або None) з фонового потоку
+
+
 class BannerLayer:
     def __init__(self, ctx, bus, pid):
         """ctx: ui.editor_api.EditorContext (читання стану), bus: EditorBus (дії користувача)."""
         self.ctx, self.bus, self.pid, self.path, self.last = ctx, bus, pid, None, None
         self.raw_rgb = None; self.visible = False; self.last_op = -1.0; self.last_local = -9.0
-        self._last_pts = -1
         self._last_t = 0.0
-        self._pm_cache: dict[tuple, QPixmap] = {}
+        self._still_pm: dict[tuple, QPixmap] = {}     # окремі кадри FFmpeg (підпис → pixmap)
+        self._still_want = None; self._still_busy = False
+        self._still_sig = _StillSignal(); self._still_sig.ready.connect(self._on_still)
         self.clip = None; self.clip_key = None
         self._want_key = None        # ключ кадрів для поточних налаштувань (можуть ще готуватись)
         self._clip_pm: dict[int, QPixmap] = {}
@@ -347,30 +351,22 @@ class BannerLayer:
     def set_source(self, path):
         if path != self.path:
             self.path, self.last, self.last_local = path, None, -9.0
-            self._last_pts = -1
-            self._pm_cache.clear()
+            self._still_pm.clear()
             self.player.setSource(QUrl.fromLocalFile(path)); self.player.pause()
 
     def on_frame(self, frame):
         if not frame.isValid(): return
-        if not self.visible and (self.last is not None or self.clip is not None):
+        if not self.visible and (self.last is not None or self.clip is not None or not self.item.pixmap().isNull()):
             return
         t = max(0.0, frame.startTime() / 1e6)
         self._last_t = t
         if self._use_clip():
             self._show_clip_frame(t)     # без toImage() і без numpy на головному потоці
             return
-        pts = max(0, int(frame.startTime() // 33333))
-        self._last_pts = pts
         prof = self._profile()
-        if prof:
-            ckey = (pts, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
-            cached = self._pm_cache.get(ckey)
-            if cached is not None:
-                self._geom = None
-                self.item.setPixmap(cached)
-                self.apply_geometry()
-                return
+        if prof and prof.key_enabled and not self.ctx.eyedrop:
+            self._request_still(prof)    # кадр поза готовими кадрами — теж ключ FFmpeg, як в експорті
+            return
         img = frame.toImage()
         if img.isNull(): return
         if img.width() > PREVIEW_W:
@@ -382,30 +378,72 @@ class BannerLayer:
         if self._use_clip():
             self._show_clip_frame(self._last_t)
             return
-        if self.last is None:
-            # кадри з новими налаштуваннями ще готуються: беремо один кадр із плеєра для миттєвого прев'ю
-            self.player.setPosition(self.player.position())
-            return
         prof = self._profile()
         if not prof: return
-        self._geom = None
-        ckey = (self._last_pts, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows)
-        cached = self._pm_cache.get(ckey) if self._last_pts >= 0 else None
-        if cached is not None:
-            self.item.setPixmap(cached)
-            self.apply_geometry()
+        if prof.key_enabled and not self.ctx.eyedrop:
+            self._request_still(prof)
             return
+        if self.last is None:
+            # беремо один кадр із плеєра
+            self.player.setPosition(self.player.position())
+            return
+        # Піпетка (потрібні справжні кольори) або ключ вимкнено: кадр як є, без хромакею
         import numpy as np                 # лениво: старт програми не чекає numpy
         img = self.last.convertToFormat(QImage.Format.Format_RGB888)
         w, h, bpl = img.width(), img.height(), img.bytesPerLine()
-        arr = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)
-        self.raw_rgb = arr
-        rgba = apply_key(arr, prof.key_color, prof.intensity, prof.shadows) if prof.key_enabled \
-            else np.dstack([arr, np.full((h, w), 255, np.uint8)])
-        rgba = np.ascontiguousarray(rgba)
-        pm = QPixmap.fromImage(QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy())
-        if self._last_pts >= 0 and len(self._pm_cache) < 300:
-            self._pm_cache[ckey] = pm
+        self.raw_rgb = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3] \
+            .reshape(h, w, 3).copy()
+        self._geom = None
+        self.item.setPixmap(QPixmap.fromImage(img.copy()))
+        self.apply_geometry()
+
+    # --- окремий кадр FFmpeg: перший показ (поки кадри готуються) і плашки, довші за кадри кешу ---
+    def _request_still(self, prof):
+        """Кадр у секунді self._last_t тим самим ланцюжком, що й експорт (`core.keycache.key_still`), у фоні.
+        Один запит за раз; поки він рахується, новіші кадри лише позначаються й беруться наступними."""
+        sig = (prof.path, round(self._last_t, 2), prof.key_enabled, prof.key_color.upper(), int(prof.intensity),
+               int(prof.shadows), self.key_width() or 360)
+        self._still_want = sig
+        pm = self._still_pm.get(sig)
+        if pm is not None:
+            self._set_still(pm)
+            return
+        if self._still_busy:
+            return
+        self._still_busy = True
+
+        def work(s=sig):
+            from core.keycache import key_still
+            try:
+                arr = key_still(s[0], s[1], *s[2:])
+            except Exception:
+                arr = None
+            try:
+                self._still_sig.ready.emit(s, arr)
+            except RuntimeError:
+                pass                        # шар уже знищено
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_still(self, sig, arr):
+        self._still_busy = False
+        if arr is not None:
+            h, w = arr.shape[0], arr.shape[1]
+            pm = QPixmap.fromImage(QImage(arr.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy())
+            if len(self._still_pm) >= 60:
+                self._still_pm.pop(next(iter(self._still_pm)))
+            self._still_pm[sig] = pm
+        if self._still_want is None or self.ctx.eyedrop or self._use_clip():
+            return
+        if sig == self._still_want:
+            if arr is not None:
+                self._set_still(self._still_pm[sig])
+        else:
+            prof = self._profile()          # за час рахунку плеєр пішов далі — беремо найсвіжіший кадр
+            if prof and prof.key_enabled:
+                self._request_still(prof)
+
+    def _set_still(self, pm):
+        self._geom = None
         self.item.setPixmap(pm)
         self.apply_geometry()
 
@@ -465,7 +503,7 @@ class BannerLayer:
         return min(pos, dur - 1) if dur > 0 else pos
 
     def dispose(self):
-        self._pm_cache.clear(); self._clip_pm.clear(); self.clip = None
+        self._still_pm.clear(); self._clip_pm.clear(); self.clip = None
         try: clip_cache().ready.disconnect(self._on_clip_ready)
         except (RuntimeError, TypeError): pass
         self.player.stop(); self.ctx.scene.removeItem(self.item)

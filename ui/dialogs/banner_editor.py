@@ -13,9 +13,8 @@ class BannerEditorDialog(QDialog):
         from PySide6.QtGui import QImage, QPixmap
         from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
         from PySide6.QtWidgets import QSlider, QWidget
-        import numpy as np
-        from core.chroma import apply_key
         from core.probe import probe
+        from ..preview import clip_cache
 
         self.setWindowTitle(f"Налаштування плашки · {profile.name}")
         self.setMinimumSize(460, 520)
@@ -72,19 +71,40 @@ class BannerEditorDialog(QDialog):
         self.player = QMediaPlayer(self); self.audio = QAudioOutput(self); self.player.setAudioOutput(self.audio)
         self.sink = QVideoSink(self); self.player.setVideoSink(self.sink); self.player.setLoops(-1)
         self._scrubbing = False
+        # Ключ — готові кадри FFmpeg (той самий фільтр, що в експорті), без хромакею в Python
+        self._clip = None
+        self._clip_req = clip_cache().request(profile.path, profile.key_enabled, profile.key_color,
+                                              profile.intensity, profile.shadows, 0)
+        self._clip = clip_cache().get(self._clip_req)
+
+        def on_clip_ready(key):
+            if key == self._clip_req and self._clip is None:
+                self._clip = clip_cache().get(key)
+                self.player.setPosition(self.player.position())    # перемалювати поточний кадр
+        clip_cache().ready.connect(on_clip_ready)
+        self._on_clip_ready = on_clip_ready
+
+        def show_img(img):
+            pm = QPixmap.fromImage(img)
+            self.preview_lbl.setPixmap(pm.scaled(self.preview_lbl.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                                 Qt.TransformationMode.SmoothTransformation))
 
         def on_frame(frame):
             if not frame.isValid(): return
-            img = frame.toImage()
+            t = max(0.0, frame.startTime() / 1e6)
+            c = self._clip
+            if c is not None and t <= c.duration + 0.05:
+                fr = c.frames[c.index_at(t)]
+                h, w = fr.shape[0], fr.shape[1]
+                show_img(QImage(fr.data, w, h, w * 4, QImage.Format.Format_RGBA8888_Premultiplied).copy())
+                return
+            if profile.key_enabled and c is None:
+                self.preview_lbl.setText("Готую кадри плашки…")
+                return
+            img = frame.toImage()          # ключ вимкнено або кадр за межами готових кадрів (дуже довга плашка)
             if img.isNull(): return
             if img.width() > 360: img = img.scaledToWidth(360, Qt.TransformationMode.FastTransformation)
-            img = img.convertToFormat(QImage.Format.Format_RGB888)
-            w, h, bpl = img.width(), img.height(), img.bytesPerLine()
-            arr = np.frombuffer(img.constBits(), np.uint8, count=h * bpl).reshape(h, bpl)[:, :w * 3].reshape(h, w, 3)
-            rgba = apply_key(arr, profile.key_color, profile.intensity, profile.shadows) if profile.key_enabled                 else np.dstack([arr, np.full((h, w), 255, np.uint8)])
-            rgba = np.ascontiguousarray(rgba)
-            pm = QPixmap.fromImage(QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy())
-            self.preview_lbl.setPixmap(pm.scaled(self.preview_lbl.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            show_img(img)
 
         def on_pos(ms):
             self.lbl_pos.setText(f"{ms / 1000.0:.2f} / {self.b_dur:.2f} с")
@@ -110,6 +130,14 @@ class BannerEditorDialog(QDialog):
 
         self.player.setSource(QUrl.fromLocalFile(profile.path))
         self.player.pause()
+
+    def done(self, r):
+        try:
+            from ..preview import clip_cache
+            clip_cache().ready.disconnect(self._on_clip_ready)
+        except (RuntimeError, TypeError):
+            pass
+        super().done(r)
 
     def _save_accept(self):
         self.player.stop()

@@ -25,11 +25,11 @@ from . import fsutil
 _log = get_logger(__name__)
 
 PREVIEW_FULL_W = 360      # ширина ПОВНОЇ плашки в кадрах прев'ю (px)
-MAX_FRAMES = 300          # стеля пам'яті
+MAX_FRAMES = 450          # стеля пам'яті
 MAX_FPS = 30.0
-MAX_SPAN = 10.0           # секунд від початку файлу; далі прев'ю бере кадри по-старому (рідкісний випадок)
+MAX_SPAN = 30.0           # секунд від початку файлу; довша плашка — нижча частота кадрів; далі — окремі кадри FFmpeg
 DISK_CACHE_BYTES = 2 * 1024 ** 3   # стеля дискового кешу готових кадрів (LRU за часом використання)
-_DISK_VERSION = "k2"       # змінити, якщо змінюється формат кадрів або ланцюжок фільтрів
+_DISK_VERSION = "k3"       # змінити, якщо змінюється формат кадрів або ланцюжок фільтрів
 
 
 @dataclass
@@ -217,8 +217,9 @@ def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: i
         return None
     bw = int(key_w) if key_w and key_w >= 2 else PREVIEW_FULL_W
     bh = banner_height(bw, info.width, info.height)
-    fps = min(MAX_FPS, info.fps or MAX_FPS)
-    span = min(info.duration or MAX_SPAN, MAX_SPAN, MAX_FRAMES / fps)
+    span = min(info.duration or MAX_SPAN, MAX_SPAN)
+    fps = min(MAX_FPS, info.fps or MAX_FPS, MAX_FRAMES / max(span, 0.1))   # довга плашка влазить цілою
+    span = min(span, MAX_FRAMES / fps)
 
     bb = content_bbox(path, info.width, info.height, key_on, color, inten, shadows, span=span)
     rect = scaled_crop(bb, info.width, bw, bh)

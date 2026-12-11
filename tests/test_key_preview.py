@@ -105,3 +105,11 @@ assert st is not None and st.shape == (bh, bw, 4)
 sub = st[clip.off_y:clip.off_y + h, clip.off_x:clip.off_x + w].astype(np.float64)
 assert np.abs(sub[..., 3] - fr[..., 3]).mean() < 1.0
 print("[OK] Key check still matches preview frames")
+
+# 5. Плашка довша за 10 с: готові кадри FFmpeg покривають її цілком (нижча частота), без numpy-ключа
+lng = os.path.join(tmp, "long.mp4")
+sh("-f", "lavfi", "-i", "color=c=0x00FF00:s=180x320:r=30:d=20", "-vf", "drawbox=x=40:y=100:w=100:h=80:color=red:t=fill",
+   "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", lng)
+lc = build_keyed_clip(lng, True, "#00FF00", 34, 0, key_w=180)
+assert lc is not None and lc.duration >= 19.5 and lc.fps < 30, lc and (lc.duration, lc.fps)
+print(f"[OK] 20 s banner fully covered by keyed frames ({lc.fps:.1f} fps)")
