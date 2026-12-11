@@ -10,6 +10,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="bl_batchfix_")
 
+
+def _fail(*exc):           # помилка → одразу код 1 (інакше Qt-вікно не дає процесу завершитись і CI висить)
+    import traceback
+    traceback.print_exception(*exc); sys.stdout.flush(); sys.stderr.flush(); os._exit(1)
+
+
+sys.excepthook = _fail
+
 from core.probe import find_tool, probe
 from core.models import PAUSE, BannerProfile
 from core.timing import tail_guard

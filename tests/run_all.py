@@ -47,7 +47,7 @@ def main() -> int:
             failed.append(n)
             # шум FFmpeg/Qt Multimedia («[h264 @ …]», «Input #0…») ховає справжню причину — без нього
             noise = ("[", "Input #", "  Stream", "  Metadata", "  Duration")
-            tail = [ln for ln in (r.stdout + r.stderr).strip().splitlines()
+            tail = [ln for ln in (r.stderr + "\n" + r.stdout).strip().splitlines()
                     if ln.strip() and not ln.startswith(noise)][-29:] + [f"код виходу {r.returncode}"]
             print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
             if os.environ.get("GITHUB_ACTIONS"):      # анотація видна на сторінці запуску навіть без входу
