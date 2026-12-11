@@ -334,8 +334,8 @@ class BuildMixin:
         self.timeline.set_compact(True)
         self.timeline.seekRequested.connect(lambda t: self.seek(t, throttle=True))
         self.timeline.scrubFinished.connect(lambda t: self.seek(t, throttle=False))
-        self.timeline.selectionChanged.connect(self.select_placement)
-        self.timeline.multiSelectRequested.connect(self.select_many)
+        self.timeline.selectionChanged.connect(self.select_from_timeline)
+        self.timeline.multiSelectRequested.connect(self.select_many_from_timeline)
         self.timeline.hintRequested.connect(lambda t: self.statusBar().showMessage(t, 5000))
         self.timeline.edited.connect(self.on_timeline_edit); self.timeline.editFinished.connect(self.mark_dirty)
         self.timeline.deleteRequested.connect(self.delete_placement); self.timeline.duplicateRequested.connect(self.duplicate_placement)
@@ -360,6 +360,7 @@ class BuildMixin:
         rc_lay.addWidget(self.right_panel, 1)
         self.right_card.hide()
         self._insp_defaults = False                 # інспектор відкрито для «налаштувань нових плашок»
+        self._insp_open = False                     # інспектор відкрито вибором на таймлайні
 
         self.k_fast = QCheckBox("Швидке прев'ю (легкі проксі)", self._hidden); self.k_fast.setChecked(True)
         self.k_fast.toggled.connect(self.on_fast_toggled)
@@ -650,6 +651,17 @@ class BuildMixin:
         self.refresh_all()
         self.show_inspector_page(1); self.insp_tabs.setCurrentIndex(0)
 
+    # Інспектор відкривається ЛИШЕ вибором на таймлайні. Клік / перетягування / масштаб плашки в прев'ю лише
+    # вибирає й рухає її (у пачці плашку підлаштовують на кожному відео — панель не має виїжджати).
+    # Уже відкрита панель лишається і йде за вибором; зняття вибору (і перехід до іншого відео) її закриває.
+    def select_from_timeline(self, pid):
+        self._insp_open = bool(pid)
+        self.select_placement(pid)
+
+    def select_many_from_timeline(self, ids, primary=None):
+        self._insp_open = bool(ids)
+        self.select_many(ids, primary)
+
     def close_inspector(self):
         self._insp_defaults = False
         if self.selected_id:
@@ -665,7 +677,9 @@ class BuildMixin:
         if has_sel and self._insp_defaults:
             self._insp_defaults = False
             self.show_inspector_page(0)              # з налаштувань нових плашок — до вибраної появи
-        want = has_sel or self._insp_defaults
+        if not has_sel:
+            self._insp_open = False
+        want = (has_sel and getattr(self, "_insp_open", False)) or self._insp_defaults
         if want == self.right_card.isVisible():
             return
         if want:
