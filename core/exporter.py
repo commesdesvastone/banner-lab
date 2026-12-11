@@ -19,7 +19,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from .models import Project, Placement, BannerProfile, PAUSE
-from .chroma import ffmpeg_key_chain
+from .chroma import banner_key_chain, banner_height, banner_width, scaled_crop
 from .probe import MediaInfo, probe, find_tool, run_cmd, _NOWIN
 from .applog import get_logger
 from .timing import banner_envelope, clip_play_length
@@ -292,7 +292,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
     groups: dict[tuple, list[tuple[int, Placement, BannerProfile, float]]] = defaultdict(list)
     for k, (p, prof, S) in enumerate(jobs):
         r = p.resolved(prof)
-        bw = max(2, int(round(W * r["scale"] / 2.0)) * 2)
+        bw = banner_width(W, r["scale"])
         gkey = (prof.path, bw, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows, round(r["rotation"], 2), round(r["trim_start"], 2), round(r["trim_end"], 2), round(r["speed"], 2))
         groups[gkey].append((k, p, prof, S))
 
@@ -325,22 +325,12 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                                 span=min(need_src, clip_d) if clip_d else need_src)
         # Спершу масштабуємо ВСЮ плашку (як і раніше), потім вирізаємо видиму частину в цілих пікселях:
         # кожен піксель результату ідентичний до необрізаного варіанту, лише без зайвих прозорих полів.
-        bh = max(2, int(round(bw * b_info.height / b_info.width / 2.0)) * 2) if (b_info and b_info.width) else None
+        bh = banner_height(bw, b_info.width, b_info.height) if (b_info and b_info.width) else None
         geom = None
-        chain = [f"fps={_f(fps)}", f"scale={bw}:{bh if bh else -2}:flags=bicubic"]
-        if crop and bh:
-            k_ = bw / b_info.width  # type: ignore[union-attr]  # bh задано лише коли b_info є
-            x0 = int(crop[0] * k_) // 2 * 2
-            y0 = int(crop[1] * k_) // 2 * 2
-            x1 = min(bw, -(-int(math.ceil((crop[0] + crop[2]) * k_)) // 2) * 2)
-            y1 = min(bh, -(-int(math.ceil((crop[1] + crop[3]) * k_)) // 2) * 2)
-            if x1 - x0 >= 4 and y1 - y0 >= 4:
-                chain.append(f"crop={x1 - x0}:{y1 - y0}:{x0}:{y0}")
-                geom = (x0, y0, bw, bh)
-        if key_en:
-            chain += ["format=yuv444p", ffmpeg_key_chain(key_col, key_int, key_sh)]
-        else:
-            chain.append("format=yuva420p")
+        rect = scaled_crop(crop, b_info.width, bw, bh) if (crop and bh and b_info) else None
+        if rect:
+            geom = (rect[0], rect[1], bw, bh)
+        chain = banner_key_chain(_f(fps), bw, bh, rect, key_en, key_col, key_int, key_sh)
         group_geom[g_idx] = geom
 
         if abs(rot) > 0.01:

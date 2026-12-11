@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import numpy as np
-from .chroma import ffmpeg_key_chain
+from .chroma import ffmpeg_key_chain, banner_height, banner_key_chain, scaled_crop
 from .probe import find_tool, probe, _NOWIN
 from .bbox import content_bbox
 from .applog import get_logger
@@ -29,7 +29,7 @@ MAX_FRAMES = 300          # стеля пам'яті
 MAX_FPS = 30.0
 MAX_SPAN = 10.0           # секунд від початку файлу; далі прев'ю бере кадри по-старому (рідкісний випадок)
 DISK_CACHE_BYTES = 2 * 1024 ** 3   # стеля дискового кешу готових кадрів (LRU за часом використання)
-_DISK_VERSION = "k1"       # змінити, якщо змінюється формат кадрів або ланцюжок фільтрів
+_DISK_VERSION = "k2"       # змінити, якщо змінюється формат кадрів або ланцюжок фільтрів
 
 
 @dataclass
@@ -53,12 +53,14 @@ class KeyedClip:
         return int(self.frames.nbytes)
 
 
-def clip_key(path: str, key_on: bool, color: str, inten: int, shadows: int) -> tuple:
+def clip_key(path: str, key_on: bool, color: str, inten: int, shadows: int, key_w: int = 0) -> tuple:
+    """key_w — ширина плашки в пікселях ЕКСПОРТУ (на ній рахується ключ); 0 — PREVIEW_FULL_W."""
     try:
         st = os.stat(path)
-        return (os.path.abspath(path), int(st.st_mtime), st.st_size, bool(key_on), color.upper(), int(inten), int(shadows))
+        return (os.path.abspath(path), int(st.st_mtime), st.st_size, bool(key_on), color.upper(), int(inten), int(shadows),
+                int(key_w))
     except OSError:
-        return (path, 0, 0, bool(key_on), color.upper(), int(inten), int(shadows))
+        return (path, 0, 0, bool(key_on), color.upper(), int(inten), int(shadows), int(key_w))
 
 
 # --- дисковий кеш: кадри зберігаються як .npy і відкриваються через mmap (миттєво, без FFmpeg) ---
@@ -182,22 +184,30 @@ def _evict(d: Path, limit: int, keep: str = "") -> None:
             continue
 
 
-def get_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int,
+def get_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int, key_w: int = 0,
                    cancel: Callable[[], bool] | None = None) -> KeyedClip | None:
     """Кліп із дискового кешу, а якщо його немає — зібрати FFmpeg і зберегти. Блокуюча (фоновий потік)."""
-    key = clip_key(path, key_on, color, inten, shadows)
+    key = clip_key(path, key_on, color, inten, shadows, key_w)
     clip = load_cached(key)
     if clip is not None:
         return clip
-    clip = build_keyed_clip(path, key_on, color, inten, shadows, cancel=cancel)
+    clip = build_keyed_clip(path, key_on, color, inten, shadows, key_w=key_w, cancel=cancel)
     if clip is not None:
         save_cached(key, clip)
     return clip
 
 
-def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int,
+def _display_size(n: int, k: float) -> int:
+    return max(2, int(round(n * k / 2.0)) * 2)
+
+
+def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: int, key_w: int = 0,
                      cancel: Callable[[], bool] | None = None) -> KeyedClip | None:
-    """Блокуюча функція (запускати у фоновому потоці). None — якщо не вдалося."""
+    """Блокуюча функція (запускати у фоновому потоці). None — якщо не вдалося.
+
+    Ключ рахується ТИМ САМИМ ланцюжком, що в експорті (`chroma.banner_key_chain`), на ширині плашки в експорті
+    `key_w`; лише ПІСЛЯ ключа кадр зменшується до ширини прев'ю (з премультиплікацією, щоб зелений
+    з прозорих пікселів не затікав на край). Кадри — RGBA з премультиплікованою альфою."""
     import numpy as np
     try:
         info = probe(path)
@@ -205,24 +215,23 @@ def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: i
         return None
     if not info.width or not info.height:
         return None
-    fw = PREVIEW_FULL_W
-    fh = max(2, int(round(fw * info.height / info.width / 2.0)) * 2)
+    bw = int(key_w) if key_w and key_w >= 2 else PREVIEW_FULL_W
+    bh = banner_height(bw, info.width, info.height)
     fps = min(MAX_FPS, info.fps or MAX_FPS)
     span = min(info.duration or MAX_SPAN, MAX_SPAN, MAX_FRAMES / fps)
 
-    chain = [f"fps={fps:.4f}", f"scale={fw}:{fh}:flags=bicubic"]
-    ox = oy = 0; cw, ch = fw, fh
     bb = content_bbox(path, info.width, info.height, key_on, color, inten, shadows, span=span)
-    if bb:
-        k = fw / info.width
-        x0 = int(bb[0] * k) // 2 * 2; y0 = int(bb[1] * k) // 2 * 2
-        x1 = min(fw, -(-int(np.ceil((bb[0] + bb[2]) * k)) // 2) * 2)
-        y1 = min(fh, -(-int(np.ceil((bb[1] + bb[3]) * k)) // 2) * 2)
-        if x1 - x0 >= 4 and y1 - y0 >= 4:
-            ox, oy, cw, ch = x0, y0, x1 - x0, y1 - y0
-            chain.append(f"crop={cw}:{ch}:{ox}:{oy}")
-    if key_on:
-        chain += ["format=yuv444p", ffmpeg_key_chain(color, inten, shadows)]
+    rect = scaled_crop(bb, info.width, bw, bh)
+    chain = banner_key_chain(f"{fps:.4f}", bw, bh, rect, key_on, color, inten, shadows)
+    ox, oy, cw, ch = rect if rect else (0, 0, bw, bh)
+    fw, fh = bw, bh
+    chain += ["format=gbrap", "premultiply=inplace=1"]
+    if bw > PREVIEW_FULL_W:                    # зменшення для пам'яті — вже після ключа
+        k = PREVIEW_FULL_W / bw
+        fw, fh = PREVIEW_FULL_W, _display_size(bh, k)
+        ox, oy = int(round(ox * k)), int(round(oy * k))
+        cw, ch = max(2, min(fw - ox, _display_size(cw, k))), max(2, min(fh - oy, _display_size(ch, k)))
+        chain.append(f"scale={cw}:{ch}:flags=area")
     chain.append("format=rgba")
 
     args = [find_tool("ffmpeg"), "-v", "error", "-nostdin", "-t", f"{span:.3f}", "-i", path, "-an",
@@ -249,3 +258,29 @@ def build_keyed_clip(path: str, key_on: bool, color: str, inten: int, shadows: i
         return None
     frames = np.frombuffer(raw[: n * fb], np.uint8).reshape(n, ch, cw, 4)
     return KeyedClip(frames, fps, fw, fh, ox, oy)
+
+
+def key_still(path: str, t: float, key_on: bool, color: str, inten: int, shadows: int, key_w: int,
+              ) -> np.ndarray | None:
+    """Один кадр плашки в 100% розміру експорту (RGBA, звичайна альфа) — для «Перевірки ключа».
+    `t` — секунда у файлі. Той самий ланцюжок, що в експорті, без обрізки полів. Блокуюча."""
+    import numpy as np
+    try:
+        info = probe(path)
+    except Exception:
+        return None
+    if not info.width or not info.height or key_w < 2:
+        return None
+    bw = int(key_w); bh = banner_height(bw, info.width, info.height)
+    fps = min(120.0, info.fps or 30.0)
+    chain = banner_key_chain(f"{fps:.4f}", bw, bh, None, key_on, color, inten, shadows) + ["format=rgba"]
+    args = [find_tool("ffmpeg"), "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", path, "-an",
+            "-vf", ",".join(chain), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    try:
+        raw = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, **_NOWIN).stdout
+    except Exception:
+        _log.warning("Кадр перевірки ключа не зібрано: %s", os.path.basename(path), exc_info=True)
+        return None
+    if len(raw) < bw * bh * 4:
+        return None
+    return np.frombuffer(raw[: bw * bh * 4], np.uint8).reshape(bh, bw, 4).copy()

@@ -109,8 +109,9 @@ assert fr0.shape[1] < clip.full_w and fr0.shape[0] < clip.full_h          # по
 a = fr0[..., 3]
 red = (fr0[..., 0] > 200) & (fr0[..., 1] < 60)
 assert a[red].min() > 240, "червоний вміст має бути непрозорим"
-green = (fr0[..., 1] > 200) & (fr0[..., 0] < 60)
-assert (a[green] > 20).mean() < 0.005, "зелений фон має бути прозорим"
+green = (fr0[..., 1] > 200) & (fr0[..., 0] < 60)          # кадри премультипліковані: видимий зелений = і G, і альфа
+assert (green & (a > 20)).mean() < 0.005, "зелений фон має бути прозорим"
+assert (a < 128).mean() > 0.2 and (fr0[..., :3].max(axis=2) <= a).all(), "фон прозорий, кадр премультиплікований"
 print(f"[OK] Keyed preview clip: {len(clip.frames)} frames {fr0.shape[1]}x{fr0.shape[0]} "
       f"(full {clip.full_w}x{clip.full_h}), {clip.nbytes() / 1e6:.1f} MB, {dt:.2f}s")
 # 6. Шаблон назви та «Чернетка 720p»

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtMultimedia import QMediaPlayer
 
 from core.models import PAUSE, REMEMBER_KEYS, BannerProfile, remember_use
+from core.chroma import banner_width
 from core.timing import fit_before_tail, overlaps, tail_guard
 from .common import GHOST
 from .timeline import fmt_time
@@ -125,6 +126,18 @@ class InspectorMixin:
 
     def rerender_layers(self):
         for lay in self.layers.values(): lay.render(); lay.apply_geometry()
+
+    def key_check_source(self):
+        """Що показує «Перевірка ключа»: поточна плашка в розмірі експорту, на поточному кадрі шару."""
+        prof = self.cur_profile()
+        if not prof or not prof.path or not os.path.exists(prof.path):
+            return None
+        lay = self.layers.get(prof.id)
+        kw = lay.key_width() if lay else 0
+        if not kw:
+            kw = banner_width(self.video_size()[0], prof.scale)
+        t = lay.file_time if lay else 0.0
+        return (prof.path, t, prof.key_enabled, prof.key_color, prof.intensity, prof.shadows, kw)
 
     def current_item_pos(self, pid) -> tuple[float, float]:
         p = self.placement_by_id(pid)

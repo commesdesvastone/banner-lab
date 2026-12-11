@@ -1,13 +1,14 @@
 """Прев'ю: основне відео + шари банерів з Chroma Key у реальному часі (кешований numpy + FastTransformation)."""
-from PySide6.QtCore import Qt, QUrl, QRectF, QPointF
+from PySide6.QtCore import Qt, QUrl, QRectF, QPointF, QTimer
 from PySide6.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QPainterPath, QBrush
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsView
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsView, QWidget
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from core.chroma import apply_key
 import os
 import threading
 from PySide6.QtCore import QObject, Signal
 from core.keycache import get_keyed_clip, clip_key
+from core.chroma import banner_width
 
 CLIP_CACHE_BYTES = 700 * 1024 * 1024   # стеля пам'яті для готових кадрів плашок
 
@@ -33,12 +34,12 @@ class ClipCache(QObject):
                 self._clips[key] = c          # оновлюємо LRU
             return c
 
-    def request(self, path, key_on, color, inten, shadows):
-        key = clip_key(path, key_on, color, inten, shadows)
+    def request(self, path, key_on, color, inten, shadows, key_w=0):
+        key = clip_key(path, key_on, color, inten, shadows, key_w)
         with self._lock:
             if key in self._clips or self._busy_key == key:
                 return key
-            self._want[path] = (key, (path, key_on, color, inten, shadows))
+            self._want[path] = (key, (path, key_on, color, inten, shadows, key_w))
         self._ev.set()
         return key
 
@@ -258,6 +259,7 @@ class BannerLayer:
         self._last_t = 0.0
         self._pm_cache: dict[tuple, QPixmap] = {}
         self.clip = None; self.clip_key = None
+        self._want_key = None        # ключ кадрів для поточних налаштувань (можуть ще готуватись)
         self._clip_pm: dict[int, QPixmap] = {}
         self._geom = None            # (full_w, full_h, off_x, off_y) у пікселях поточного pixmap
         self.player = QMediaPlayer(); self.audio = QAudioOutput(); self.player.setAudioOutput(self.audio)
@@ -275,29 +277,36 @@ class BannerLayer:
     def _clip_source(self, prof):
         return prof.path, prof.key_enabled
 
+    def key_width(self) -> int:
+        """Ширина плашки в пікселях експорту: на ній FFmpeg рахує ключ (як в експорті)."""
+        pl = self.ctx.placement_by_id(self.pid)
+        prof = self.ctx.profile_of(pl.profile_id) if pl else None
+        if not pl or not prof:
+            return 0
+        return banner_width(self.ctx.video_size()[0], pl.resolved(prof)["scale"])
+
     def ensure_clip(self):
-        """Просить кадри для поточних налаштувань ключа; повертає True, якщо вони вже готові."""
+        """Просить кадри для поточних налаштувань ключа; True — є що показати.
+        Поки нові кадри готуються у фоні, показуємо попередні того ж файлу (без зависань і без numpy)."""
         prof = self._profile()
         if not prof or not prof.path or not os.path.exists(prof.path):
             return False
         src, key_on = self._clip_source(prof)
-        key = clip_cache().request(src, key_on, prof.key_color, prof.intensity, prof.shadows)
+        key = clip_cache().request(src, key_on, prof.key_color, prof.intensity, prof.shadows, self.key_width())
+        self._want_key = key
         if key != self.clip_key:
             c = clip_cache().get(key)
             if c is not None:
                 self.clip, self.clip_key = c, key; self._clip_pm.clear()
-            else:
+            elif self.clip is None or not self.clip_key or self.clip_key[0] != key[0]:
                 return False
         return self.clip is not None
 
     def _on_clip_ready(self, key):
         try:
-            prof = self._profile()
-            if not prof:
-                return
-            src, key_on = self._clip_source(prof)
-            if key == clip_key(src, key_on, prof.key_color, prof.intensity, prof.shadows):
-                self.clip, self.clip_key = clip_cache().get(key), key
+            c = clip_cache().get(key) if key == self._want_key else None
+            if c is not None:
+                self.clip, self.clip_key = c, key
                 self._clip_pm.clear()
                 if self.visible:
                     self.render()
@@ -317,12 +326,17 @@ class BannerLayer:
         if pm is None:
             fr = c.frames[idx]
             h, w = fr.shape[0], fr.shape[1]
-            pm = QPixmap.fromImage(QImage(fr.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy())
+            pm = QPixmap.fromImage(QImage(fr.data, w, h, w * 4, QImage.Format.Format_RGBA8888_Premultiplied).copy())
             if len(self._clip_pm) < 400:
                 self._clip_pm[idx] = pm
         self._geom = (c.full_w, c.full_h, c.off_x, c.off_y)
         self.item.setPixmap(pm)
         self.apply_geometry()
+
+    @property
+    def file_time(self) -> float:
+        """Секунда у файлі плашки, яку зараз показує шар."""
+        return self._last_t
 
     def full_size(self):
         if self._geom:
@@ -648,3 +662,90 @@ class SafeZoneOverlay(QGraphicsItem):
             self._cache = self._build_cache()
         g.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         g.drawPixmap(QRectF(0, 0, self._w, self._h), self._cache, QRectF(self._cache.rect()))
+
+
+class KeyCheckOverlay(QWidget):
+    """«Перевірка ключа»: плашка в 100% розміру експорту (1 піксель експорту = 1 піксель екрана)
+    на контрастній шахівниці пурпурний/чорний — залишки зеленого й ореол краю видно одразу.
+    Кадр рахує FFmpeg тим самим ланцюжком, що й експорт (`core.keycache.key_still`), у фоновому потоці.
+    `source()` повертає (path, t_файлу, key_on, color, intensity, shadows, key_w) або None."""
+    ready = Signal(object, object)        # (підпис запиту, кадр RGBA або None)
+
+    CELL = 12
+
+    def __init__(self, parent, source):
+        super().__init__(parent)
+        self._source = source
+        self._sig = None                   # підпис показаного/запитаного кадру
+        self._busy = False
+        self._img: QImage | None = None
+        self.ready.connect(self._on_ready)
+        self._timer = QTimer(self); self._timer.setInterval(200); self._timer.timeout.connect(self._poll)
+        self.hide()
+
+    def set_on(self, on: bool):
+        self.setVisible(on)
+        if on:
+            self.raise_()
+            self._sig = None; self._poll(); self._timer.start()
+        else:
+            self._timer.stop(); self._img = None
+
+    def _poll(self):
+        if self._busy:
+            return
+        src = self._source()
+        if src is None:
+            if self._img is not None or self._sig is not None:
+                self._img = None; self._sig = None; self.update()
+            return
+        path, t, *rest = src
+        sig = (path, round(t, 2), *rest)
+        if sig == self._sig:
+            return
+        self._sig = sig; self._busy = True; self.update()
+
+        def work(s=sig, args=(path, t, *rest)):
+            from core.keycache import key_still
+            try:
+                arr = key_still(*args)
+            except Exception:
+                arr = None
+            self.ready.emit(s, arr)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_ready(self, sig, arr):
+        self._busy = False
+        if sig != self._sig:
+            return
+        if arr is not None:
+            h, w = arr.shape[0], arr.shape[1]
+            self._img = QImage(arr.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
+        else:
+            self._img = None
+        self.update()
+
+    def paintEvent(self, e):
+        g = QPainter(self)
+        c = self.CELL
+        g.fillRect(self.rect(), QColor("#000000"))
+        mag = QColor("#FF00FF")
+        for y in range(0, self.height(), c):
+            for x in range((y // c) % 2 * c, self.width(), 2 * c):
+                g.fillRect(x, y, c, c, mag)
+        if self._img is not None:
+            dpr = self.devicePixelRatioF() or 1.0
+            iw, ih = self._img.width() / dpr, self._img.height() / dpr     # 1:1 у фізичних пікселях екрана
+            g.drawImage(QRectF((self.width() - iw) / 2, (self.height() - ih) / 2, iw, ih), self._img)
+        g.fillRect(0, 0, self.width(), 24, QColor(0, 0, 0, 170))
+        g.setPen(QColor("#ffffff"))
+        if self._img is not None:
+            txt = f"Перевірка ключа · 100% · {self._img.width()}×{self._img.height()} px (як в експорті)"
+        elif self._busy:
+            txt = "Перевірка ключа · готую кадр…"
+        else:
+            txt = "Перевірка ключа · виберіть плашку з файлом"
+        if self._busy and self._img is not None:
+            txt += " · оновлюю…"
+        g.drawText(QRectF(8, 0, self.width() - 16, 24), int(Qt.AlignmentFlag.AlignVCenter), txt)
+        g.end()

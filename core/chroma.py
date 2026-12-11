@@ -66,3 +66,44 @@ def apply_key(rgb: np.ndarray, color: str, intensity: int, shadows: int) -> np.n
     if g > r + 40 and g > b + 40:
         rgb = despill_green_edges(rgb, a)
     return np.dstack([rgb, a])
+
+
+# --- Єдиний ланцюжок плашки: масштаб → обрізка полів → ключ. Його беруть і експорт, і кадри прев'ю ---
+
+def banner_width(video_w: int, scale: float) -> int:
+    """Ширина плашки в пікселях експорту (парна)."""
+    return max(2, int(round(video_w * scale / 2.0)) * 2)
+
+
+def banner_height(bw: int, src_w: int, src_h: int) -> int:
+    return max(2, int(round(bw * src_h / src_w / 2.0)) * 2)
+
+
+def scaled_crop(bb: tuple | None, src_w: int, bw: int, bh: int) -> tuple[int, int, int, int] | None:
+    """Видима частина (x, y, w, h) у пікселях масштабованої плашки bw×bh, у парних пікселях; None — без обрізки."""
+    if not bb:
+        return None
+    import math
+    k = bw / src_w
+    x0 = int(bb[0] * k) // 2 * 2
+    y0 = int(bb[1] * k) // 2 * 2
+    x1 = min(bw, -(-int(math.ceil((bb[0] + bb[2]) * k)) // 2) * 2)
+    y1 = min(bh, -(-int(math.ceil((bb[1] + bb[3]) * k)) // 2) * 2)
+    if x1 - x0 >= 4 and y1 - y0 >= 4:
+        return x0, y0, x1 - x0, y1 - y0
+    return None
+
+
+def banner_key_chain(fps: str, bw: int, bh: int | None, crop: tuple | None,
+                     key_on: bool, color: str, intensity: int, shadows: int) -> list[str]:
+    """Фільтри плашки до повороту/швидкості: fps → bicubic до розміру в експорті → обрізка → ключ.
+    Прев'ю мусить брати саме цей список (ключ на тій самій роздільності й у тому ж порядку), інакше край інший."""
+    chain = [f"fps={fps}", f"scale={bw}:{bh if bh else -2}:flags=bicubic"]
+    if crop:
+        x, y, w, h = crop
+        chain.append(f"crop={w}:{h}:{x}:{y}")
+    if key_on:
+        chain += ["format=yuv444p", ffmpeg_key_chain(color, intensity, shadows)]
+    else:
+        chain.append("format=yuva420p")
+    return chain

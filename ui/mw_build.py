@@ -275,6 +275,9 @@ class BuildMixin:
         vw_lay.addWidget(self.view, 0, 0)
         vw_lay.addWidget(self.empty_drop_lbl, 0, 0)
         vw_lay.addWidget(self.drop_overlay, 0, 0)
+        from .preview import KeyCheckOverlay
+        self.key_check = KeyCheckOverlay(view_wrap, self.key_check_source)
+        vw_lay.addWidget(self.key_check, 0, 0)
         self.pause_badge = QLabel("", view_wrap); self.pause_badge.setObjectName("badge")
         self.pause_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.pause_badge.move(10, 10); self.pause_badge.hide()
@@ -584,6 +587,10 @@ class BuildMixin:
         self.lbl_hint = QLabel("Тягніть банер у прев'ю (магніт до центру), коліщатко — розмір."); self.lbl_hint.setWordWrap(True); self.lbl_hint.setObjectName("dim")
         kv.addWidget(self.lbl_hint)
         self.sl_int, self.sb_int = self.slider_row(kv, "Інтенсивність"); self.sl_sh, self.sb_sh = self.slider_row(kv, "Тіні")
+        self.k_check = QCheckBox("Перевірка ключа")
+        self.k_check.setToolTip("Плашка в 100% розміру експорту на пурпурно-чорній шахівниці:\n"
+                                "видно залишки зеленого й ореол на краях. Кадр рахується так само, як в експорті.")
+        kv.addWidget(self.k_check)
 
         def page(*widgets):
             pw = QWidget(); pl = QVBoxLayout(pw); pl.setContentsMargins(0, 2, 4, 2); pl.setSpacing(8)
@@ -625,6 +632,7 @@ class BuildMixin:
         self.s_bg_zoom.valueChanged.connect(lambda x: self.set_scoped("bg_zoom_pct", x))
         self.k_key.toggled.connect(lambda x: self.set_profile_attr("key_enabled", x))
         self.b_pip.toggled.connect(self.toggle_eyedrop); self.b_reset.clicked.connect(self.reset_key)
+        self.k_check.toggled.connect(self.key_check.set_on)
         self.sl_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x)); self.sb_int.valueChanged.connect(lambda x: self.set_profile_attr("intensity", x))
         self.sl_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x)); self.sb_sh.valueChanged.connect(lambda x: self.set_profile_attr("shadows", x))
 
