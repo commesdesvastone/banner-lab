@@ -1,7 +1,7 @@
 from typing import cast
 from .models import Placement, PatternTemplate, BannerProfile, PAUSE, placement_from_profile
 from .timing import (clamp_duration, first_pause_start, fit_before_tail, min_out_gap, output_duration, output_time,
-                     pause_spacing_ok, pause_video_min, source_at)
+                     overlay_worth, pause_spacing_ok, pause_video_min, source_at)
 
 
 def auto_fill_profile(
@@ -22,7 +22,8 @@ def auto_fill_profile(
     пропускається — сітка не зсувається. silence_points (паузи мовлення) і snap_radius > 0: поява може стати
     пізніше таймінгу, до snap_radius секунд; наступні таймінги від цього не «пливуть».
     max_duration — довжина кліпу плашки (core.timing.clip_play_length): поява не довша, без зациклення.
-    Overlay ставиться до самого кінця відео, останній обрізається кінцем відео.
+    Overlay ставиться до самого кінця відео, останній обрізається кінцем відео; якщо програлось би менше
+    третини плашки (timing.overlay_worth), його не ставимо.
     Pause закінчується до захисного хвоста timing.tail_guard(), і після неї йде щонайменше pause_video_min() секунд.
     Виняток — перша: «хоча б одна плашка» на короткому відео (timing.first_pause_start).
     busy — (start, duration) Pause інших плашок, що вже стоять на відео (час джерела): між ними й новими Pause
@@ -66,7 +67,7 @@ def auto_fill_profile(
             fitted = None
         else:
             fitted = fit_before_tail(src, dur_base, m, video_duration)
-        if fitted is None:
+        if fitted is None or (m != PAUSE and not overlay_worth(fitted, dur_base)):
             break                       # далі лише кінець відео
         if m == PAUSE and not pause_spacing_ok(src, fitted, pauses):
             continue                    # поруч Pause іншої плашки

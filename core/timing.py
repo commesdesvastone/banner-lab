@@ -12,6 +12,7 @@ from .models import PAUSE, PAUSE_VIDEO_MIN_S
 TAIL_GUARD_S = 15.0          # типово: в останні 15 с відео не ставимо плашки Pause (Overlay — будь-де, обрізається кінцем відео)
 TAIL_GUARD_RANGE = (0.0, 60.0)
 MIN_PLACE_DUR = 0.25         # коротша поява не має сенсу
+MIN_OVERLAY_SHARE = 1 / 3    # автозаповнення: Overlay, від якого кінець відео лишає менше, не ставимо
 SLIDE_ANIMS = ("slide_up", "slide_down", "pop")
 
 
@@ -249,6 +250,11 @@ def fit_before_tail(start: float, duration: float, mode: str, video_duration: fl
 def trim_to_end(start: float, duration: float, video_duration: float) -> float:
     """Тривалість Overlay, обрізана кінцем відео."""
     return duration if start + duration <= video_duration + 1e-3 else round(video_duration - start, 2)
+
+
+def overlay_worth(fitted: float, duration: float) -> bool:
+    """Чи варто ставити обрізаний кінцем відео Overlay (автозаповнення, пачка): має програтись хоча б третина."""
+    return fitted >= duration * MIN_OVERLAY_SHARE - 0.01
 
 
 def cut_by_end(start: float, duration: float, mode: str, video_duration: float) -> bool:

@@ -276,8 +276,8 @@ def test_short_video_at_least_one_pause():
         prof.auto_start = 5.0
         assert [(p.start, p.duration) for p in auto_fill_profile(prof, 22.4, PAUSE, max_duration=8.1)] == [(5.0, 8.1)]
         assert auto_fill_profile(prof, 8.0, PAUSE, max_duration=8.1) == []        # Pause довша за відео
-        # Overlay: 5 і 21 с, другий обрізається кінцем відео
-        assert [(p.start, p.duration) for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [(5.0, 8.1), (21.0, 2.5)]
+        # Overlay: 5 і 21 с; від другого лишилось би 2,5 с з 8,1 — менше третини, не ставимо
+        assert [(p.start, p.duration) for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [(5.0, 8.1)]
     finally:
         set_tail_guard(old)
     print("[OK] short video: at least one Pause before the tail guard")
@@ -296,6 +296,9 @@ def test_fixed_timings():
         pls = auto_fill_profile(prof, vd, mode, silence_points=sil, busy=busy)
         return list(zip(output_starts(pls, busy), [p.duration for p in pls]))      # час готового ролика = таймлайн
     assert st(OVERLAY, 48.0) == [(5, 6), (15, 6), (25, 6), (35, 6), (45, 3)]
+    assert st(OVERLAY, 47.0)[-1] == (45, 2) and st(OVERLAY, 46.9)[-1] == (35, 6)      # рівно третина / менше
+    # скріншот користувача: відео 20,57 с, плашка 6,62 с на 5 і 20 с — у кінці лишалось 0,57 с
+    assert st(OVERLAY, 20.57, auto_interval=15.0, default_duration=6.62) == [(5, 6.62)]
     assert [s for s, _ in st(OVERLAY, 60.0, default_duration=12.0)] == [5, 25, 45]      # зайняті таймінги — пропуск
     assert st(OVERLAY, 60.0, default_duration=12.0)[-1] == (45, 12)
     assert [s for s, _ in st(OVERLAY, 30.0, default_duration=10.0)] == [5, 15, 25]      # впритул — можна
@@ -309,7 +312,7 @@ def test_fixed_timings():
     # Pause іншої плашки — той самий мінімум з обох боків
     assert [s for s, _ in st(PAUSE, 102.0, busy=[(29.0, 6.0)])] == [5, 65, 95]        # чужа Pause — на 35
     assert st(PAUSE, 60.0, busy=[(5.0, 6.0)]) == [(35, 6)]
-    assert [s for s, _ in st(OVERLAY, 30.0, busy=[(5.0, 6.0)])] == [15, 25, 35]       # 5–11 стоїть чужа Pause
+    assert [s for s, _ in st(OVERLAY, 30.0, busy=[(5.0, 6.0)])] == [15, 25]       # 5–11 стоїть чужа Pause; на 35 лишилась би 1 с
     assert st(PAUSE, 90.0, busy=[(5.0, 6.0), (29.0, 6.0)]) == [(65, 6)]
     # розумна пауза зсуває лише одну появу, сітка лишається
     assert [s for s, _ in st(OVERLAY, 30.0, sil=[6.0, 14.5])] == [6, 15, 25]

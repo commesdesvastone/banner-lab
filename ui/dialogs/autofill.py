@@ -90,7 +90,7 @@ class AutoFillDialog(QDialog):
         note = QLabel(f"Ці параметри зберігаються окремо для кожного профілю. "
                       f"Після кінця Pause відео йде щонайменше {pause_video_min():g} с — зайняті таймінги пропускаються. "
                       + (f"В останні {tail_guard():g} с відео Pause не ставиться. " if tail_guard() > pause_video_min() else "") +
-                      "Overlay ставиться до самого кінця й обрізається кінцем відео.")
+                      "Overlay ставиться до самого кінця й обрізається кінцем відео (якщо встигає програтись хоча б третина).")
         note.setWordWrap(True)
         note.setStyleSheet("color:#7b8299; font-size:12px;")
         lay.addWidget(note)
