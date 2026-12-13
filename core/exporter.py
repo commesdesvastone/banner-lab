@@ -28,6 +28,13 @@ _log = get_logger(__name__)
 
 SR = 48000
 
+# Чистий файл для TikTok / Facebook / Instagram: жодних тегів із вхідного відео (назва, коментар, посилання,
+# GPS, пристрій, дата, програма монтажу, глави) і без підписів FFmpeg / кодера. SEI (NAL 6) — службовий блок
+# відеопотоку, куди libx264 пише свою версію та налаштування. На пікселі й звук це не впливає.
+CLEAN_META = ["-map_metadata", "-1", "-map_chapters", "-1",
+              "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
+              "-bsf:v", "filter_units=remove_types=6"]
+
 
 @dataclass
 class ExportPlan:
@@ -482,9 +489,6 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
     with open(script, "w", encoding="utf-8") as fh:
         fh.write(";\n".join(fc))
     fcflag = ["-/filter_complex", script] if _supports_new_fc_flag() else ["-filter_complex_script", script]
-    meta_flags = ["-map_metadata", "0", "-map_metadata:s:v", "0:s:v:0"]
-    if src.has_audio:
-        meta_flags += ["-map_metadata:s:a", "0:s:a:0"]
     if video_only:
         a_map = ["-an"]
     elif copy_audio:
@@ -493,9 +497,9 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         a_map = ["-map", f"[{a_label}]", "-c:a", "aac", "-b:a", "192k", "-ar", str(SR)]
     args = [find_tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
             *(["-hwaccel", "auto"] if hwdec else []), "-i", project.video_path, *inputs, *fcflag,
-            "-map", "[vout]", *a_map, *meta_flags, *venc,
+            "-map", "[vout]", *a_map, *CLEAN_META, *venc,
             "-r", _f(fps), "-pix_fmt", "yuv420p",
-            "-t", _f(total), *([] if video_only else ["-movflags", "+faststart+use_metadata_tags"]), out_path]
+            "-t", _f(total), *([] if video_only else ["-movflags", "+faststart"]), out_path]
     return ExportPlan(args, total, script, enc_label, fc_lines=list(fc))
 
 

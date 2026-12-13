@@ -166,7 +166,7 @@ def test_export_cancel_and_error():
 
 
 
-def test_metadata_preservation():
+def test_metadata_cleaning():
     import json
     tmp = tempfile.mkdtemp()
     main_v = os.path.join(tmp, "main_meta.mp4")
@@ -178,6 +178,9 @@ def test_metadata_preservation():
        "-f", "lavfi", "-i", "sine=f=440:duration=2",
        "-metadata", "comment=CapCutExportTest",
        "-metadata", "artist=Creator123",
+       "-metadata", "location=+50.4501+030.5234/",
+       "-metadata", "creation_time=2026-01-02T03:04:05Z",
+       "-metadata:s:a:0", "handler_name=ISO Media file produced by Google Inc.",
        "-metadata", "com.apple.quicktime.software=CapCut",
        "-movflags", "+use_metadata_tags",
        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", main_v)
@@ -187,16 +190,21 @@ def test_metadata_preservation():
     prof = BannerProfile(name="M", path=ban_v, scale=0.4)
     proj = Project(video_path=main_v, placements=[Placement(profile_id=prof.id, mode=OVERLAY, start=0.2, duration=1.0)])
     info = probe(main_v)
-    plan = build_plan(proj, {prof.id: prof}, info, out_v, encoder="auto")
-    run_export(plan)
 
-    r = subprocess.run([find_tool("ffprobe"), "-v", "error", "-show_format", "-of", "json", out_v],
-                       check=True, capture_output=True, encoding="utf-8")
-    tags = json.loads(r.stdout)["format"].get("tags", {})
-    assert tags.get("comment") == "CapCutExportTest", f"Missing comment tag: {tags}"
-    assert tags.get("artist") == "Creator123", f"Missing artist tag: {tags}"
-    assert tags.get("com.apple.quicktime.software") == "CapCut", f"Missing custom tag: {tags}"
-    print("[OK] Metadata preservation verified:", {k: tags[k] for k in ("comment", "artist", "com.apple.quicktime.software")})
+    # libx264 і кодер за замовчуванням; звук копіюється (без плашки зі звуком) або перекодовується (loudness)
+    for enc, loud in (("libx264", False), ("auto", False), ("libx264", True)):
+        run_export(build_plan(proj, {prof.id: prof}, info, out_v, encoder=enc, loudness=loud))
+        r = subprocess.run([find_tool("ffprobe"), "-v", "error", "-show_format", "-show_streams", "-of", "json", out_v],
+                           check=True, capture_output=True, encoding="utf-8")
+        d = json.loads(r.stdout)
+        extra = set(d["format"].get("tags", {})) - {"major_brand", "minor_version", "compatible_brands"}
+        assert not extra, f"Зайві теги контейнера: {d['format']['tags']}"
+        handlers = [s["tags"]["handler_name"] for s in d["streams"]]
+        assert handlers == ["VideoHandler", "SoundHandler"], f"Handler: {handlers}"
+        data = open(out_v, "rb").read()
+        for mark in (b"CapCut", b"Creator123", b"Google", b"x264 - core", b"Lavf6"):
+            assert mark not in data, f"У файлі лишився слід {mark!r} (encoder={enc}, loudness={loud})"
+    print("[OK] Metadata cleaning verified")
 
 
 def test_smart_pause_anim_and_dim():
@@ -247,7 +255,7 @@ if __name__ == "__main__":
     test_patterns_and_autofill()
     test_color_preservation()
     test_export_cancel_and_error()
-    test_metadata_preservation()
+    test_metadata_cleaning()
     test_smart_pause_anim_and_dim()
 
 # 9. Тест модуля автооновлення
