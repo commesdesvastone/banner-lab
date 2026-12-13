@@ -52,7 +52,7 @@ print("[OK] timeline strip covers the whole clip (sparse keyframes)")
 
 # --- автозаповнення під час експорту поважає налаштування профілю (як кнопка в редакторі)
 from core.batch import fill_profile_on_video, plan_jobs
-prof = BannerProfile(name="ban", path=BAN, default_duration=4.0, auto_start=5.0, auto_gap_min=7.0, auto_gap_max=7.0,
+prof = BannerProfile(name="ban", path=BAN, default_duration=4.0, auto_start=5.0, auto_interval=19.0,
                      auto_smart_pause=False, auto_mode=PAUSE)
 for v in (A, B, C):
     pls = fill_profile_on_video(prof, v)
@@ -75,7 +75,7 @@ w = MainWindow(); w.show(); wait()
 w._settings["auto_banner"] = False          # автоплашку перевіряє tests/test_auto_banner.py
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
-p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration = False, 7.0, 7.0, 4.0
+p.auto_smart_pause, p.auto_interval, p.default_duration = False, 19.0, 4.0
 
 # баг 2: пачка з 3 відео різної довжини — кожне за власною довжиною
 w.set_video_queue([A, B, C]); wait()

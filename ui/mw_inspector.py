@@ -8,7 +8,8 @@ from PySide6.QtMultimedia import QMediaPlayer
 
 from core.models import PAUSE, REMEMBER_KEYS, BannerProfile, remember_use
 from core.chroma import banner_width
-from core.timing import fit_before_tail, overlaps, tail_guard
+from core.pattern import planned_times
+from core.timing import cut_by_end, fit_before_tail, overlaps, place_manual, tail_guard
 from .common import GHOST
 from .timeline import fmt_time
 
@@ -43,10 +44,10 @@ class InspectorMixin:
                     self.library.save()
             return
         if name == "mode" and value != p.mode and self.info and fit_before_tail(p.start, p.duration, value, self.info.duration) is None:
-            # Pause у захисному хвості / Overlay, що не доіграє до кінця відео — режим не змінюємо
+            # Pause у захисному хвості / Overlay після кінця відео — режим не змінюємо
             self.statusBar().showMessage(
                 f"Режим не змінено: Pause має закінчитися до останніх {tail_guard():g} с відео" if value == PAUSE else
-                "Режим не змінено: Overlay має доіграти до кінця відео — скоротіть появу або перенесіть раніше", 6000)
+                "Режим не змінено: поява стоїть після кінця відео — перенесіть раніше", 6000)
             QTimer.singleShot(0, self.refresh_inspector)          # повернути перемикач
             return
         group = [q for q in self.selected_placements() if q.id != GHOST and q is not p]
@@ -65,9 +66,21 @@ class InspectorMixin:
                 if name == "mode" and self.info and fit_before_tail(q.start, q.duration, value, self.info.duration) is None:
                     continue
                 setattr(q, name, value)
-        setattr(p, name, value); self.mark_dirty()
+        setattr(p, name, value)
+        if name in ("start", "duration", "mode") and self._trim_overlays([p] + group):
+            QTimer.singleShot(0, self.refresh_inspector)      # показати обрізану тривалість
+        self.mark_dirty()
         if name in ("mode", "profile_id", "start", "duration"): self.timeline.refresh()
         if name in ("profile_id",): self.current_profile_id = value; self.refresh_profiles(); self.refresh_all()
+
+    def _trim_overlays(self, pls) -> bool:
+        """Overlay, що виходить за кінець відео, обрізаємо кінцем відео (core.timing.place_manual)."""
+        changed = False
+        for q in pls:
+            placed = place_manual(q.start, q.duration, q.mode, self.info.duration) if self.info and q.mode != PAUSE else None
+            if placed and placed != (q.start, q.duration):
+                q.start, q.duration = placed; changed = True
+        return changed
 
     def _pause_conflict(self, p, group: list, name: str, value) -> bool:
         """Чи порушить зміна старту / тривалості / режиму правила Pause: закінчитися до захисного хвоста
@@ -367,17 +380,23 @@ class InspectorMixin:
 
     # --- «Поява» без вибору: налаштування профілю для нових плашок ---
     def _fill_new_defaults(self, prof):
-        """Значення з профілю (library.json): режим, тривалість, перша поява, пауза між, остання позиція."""
+        """Значення з профілю (library.json): режим, тривалість, таймінги, остання позиція."""
         self._set_nd_mode(getattr(prof, "auto_mode", PAUSE))
         max_d = self._banner_max_dur(prof)
         self.s_nd_dur.setMaximum(max_d if max_d else 3600)
         self.s_nd_dur.setValue(prof.default_duration)
         self.s_nd_start.setValue(prof.auto_start)
-        self.s_nd_gap_min.setValue(prof.auto_gap_min); self.s_nd_gap_max.setValue(prof.auto_gap_max)
+        self.s_nd_interval.setValue(prof.auto_interval)
+        self._fill_nd_times(prof)
         lu = prof.last_used or {}
         cx, cy, sc = (float(lu.get(k, getattr(prof, k))) for k in _POS_KEYS)
         self.lbl_nd_pos.setText(f"X {cx * 100:.0f}% · Y {cy * 100:.0f}% · розмір {sc * 100:.0f}%")
         self.b_nd_reset_pos.setEnabled(any(k in lu for k in _POS_KEYS))
+
+    def _fill_nd_times(self, prof):
+        """«Появи: 5, 15, 25 с» — таймінги на поточному відео."""
+        self.lbl_nd_times.setText(planned_times(prof, self.info.duration, self._banner_max_dur(prof),
+                                                self._kept_pauses(prof, self.orig_video)) if self.info else "")
 
     def set_new_default(self, name, value):
         """Зміна налаштування для нових плашок: пишемо в профіль; наявні появи не чіпаємо."""
@@ -385,13 +404,8 @@ class InspectorMixin:
         prof = self.cur_profile()
         if not prof or (self.selected_id and self.placement_by_id(self.selected_id)):
             return
-        if name == "auto_gap_min" and value > prof.auto_gap_max:
-            prof.auto_gap_max = value
-        elif name == "auto_gap_max" and value < prof.auto_gap_min:
-            prof.auto_gap_min = value
         setattr(prof, name, value); self.save_library_soon()
-        if name in ("auto_mode", "auto_gap_min", "auto_gap_max"):
-            QTimer.singleShot(0, self.refresh_inspector)        # перемикач режиму / узгоджені межі паузи
+        self._fill_nd_times(prof)
         if name == "auto_mode":
             self.refresh_profiles()                             # підпис картки: «Pause · 6 с»
 
@@ -447,6 +461,9 @@ class InspectorMixin:
         multi_video = all_videos and len({p for p, _ in targets}) > 1
         self.push_undo(batch=multi_video)
         skipped = 0
+        # обрізана кінцем відео: іншим появам — повна (типова) тривалість, а не залишок
+        cut = bool(self.info) and cut_by_end(lead.start, lead.duration, lead.mode, self.info.duration)
+        dur = max(lead.duration, prof.default_duration) if cut else lead.duration
         videos = set()
         for path, q in targets:
             videos.add(path)
@@ -458,16 +475,17 @@ class InspectorMixin:
                 elif key in r:
                     _set_inherit(q, prof, key, r[key])
             vdur = (self.info.duration if self.info else 0.0) if path == self.orig_video else self._video_duration(path)
-            if vdur and fit_before_tail(q.start, lead.duration, lead.mode, vdur) is None:
+            fitted = fit_before_tail(q.start, dur, lead.mode, vdur) if vdur else dur
+            if fitted is None:
                 skipped += 1
                 continue
             if lead.mode == PAUSE:
                 same = self.project.placements if path == self.orig_video else self._queue_placements.get(path, [])
-                if overlaps(q.start, lead.duration, [(x.start, x.duration) for x in same if x is not q and x.mode == PAUSE]):
+                if overlaps(q.start, dur, [(x.start, x.duration) for x in same if x is not q and x.mode == PAUSE]):
                     skipped += 1
                     continue
-            q.mode, q.duration = lead.mode, lead.duration
-        if all_videos and remember_use(prof, lead):
+            q.mode, q.duration = lead.mode, fitted
+        if all_videos and remember_use(prof, lead, cut):
             self.library.save(); self.refresh_profiles()
         n = len(targets)
         msg = (f"Застосовано до {n} {_plural(n, 'появи', 'появ', 'появ')} «{prof.name}»"

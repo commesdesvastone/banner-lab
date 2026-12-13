@@ -7,9 +7,9 @@
 from __future__ import annotations
 import math
 from dataclasses import dataclass
-from .models import PAUSE
+from .models import PAUSE, PAUSE_VIDEO_MIN_S
 
-TAIL_GUARD_S = 15.0          # типово: в останні 15 с відео не ставимо плашки Pause (Overlay — будь-де, якщо вміщається до кінця)
+TAIL_GUARD_S = 15.0          # типово: в останні 15 с відео не ставимо плашки Pause (Overlay — будь-де, обрізається кінцем відео)
 TAIL_GUARD_RANGE = (0.0, 60.0)
 MIN_PLACE_DUR = 0.25         # коротша поява не має сенсу
 SLIDE_ANIMS = ("slide_up", "slide_down", "pop")
@@ -196,6 +196,35 @@ def tail_guard() -> float:
     return _tail_guard
 
 
+# Скільки відео має йти після кінця Pause до наступної Pause і до кінця відео (автозаповнення, пачка, шаблони).
+# Рахується від кінця плашки в готовому ролику (як видно на таймлайні). Налаштування → Плашки (pause_video_min_s).
+_pause_video_min = PAUSE_VIDEO_MIN_S
+
+
+def set_pause_video_min(seconds: float) -> None:
+    global _pause_video_min
+    lo, hi = TAIL_GUARD_RANGE
+    _pause_video_min = min(hi, max(lo, float(seconds)))
+
+
+def pause_video_min() -> float:
+    return _pause_video_min
+
+
+def min_out_gap(duration: float, mode: str) -> float:
+    """Найменша відстань від початку появи до початку наступної в часі готового ролика: поява не накладається
+    на попередню, а після кінця Pause ще pause_video_min() секунд іде відео (і не менше за саму Pause —
+    так само їх розділяє `overlaps` у часі джерела)."""
+    return duration + (max(_pause_video_min, duration) if mode == PAUSE else 0.0)
+
+
+def pause_spacing_ok(start: float, duration: float, others) -> bool:
+    """Чи є між цією Pause і кожною з others = [(start, duration), …] (час джерела) щонайменше pause_video_min() с
+    відео. Під час Pause відео стоїть, тож відстань між їх початками в часі джерела — це і є відео між ними."""
+    return all(start >= s + max(_pause_video_min, d) - 0.011 or s >= start + max(_pause_video_min, duration) - 0.011
+               for s, d in others)
+
+
 def tail_guard_start(video_duration: float, guard: float | None = None) -> float:
     """Найпізніший допустимий момент: усе, що після нього, — заборонена зона."""
     return max(0.0, video_duration - (_tail_guard if guard is None else guard))
@@ -206,15 +235,25 @@ def fit_before_tail(start: float, duration: float, mode: str, video_duration: fl
     """Чи можна поставити появу саме тут (автозаповнення, шаблони, пачка): її тривалість або None — пропустити.
     Pause — уся поява, як її видно на таймлайні (start … start + duration), має закінчитися до останніх
     `guard` секунд відео: не починатися й не заходити в захисний хвіст.
-    Overlay іде поверх відео — захисного хвоста для нього немає, але він має доіграти до кінця відео повністю
-    (start + duration ≤ кінця відео); обрізати Overlay не можна."""
+    Overlay іде поверх відео до самого кінця: якщо не вистачає місця, обрізається кінцем відео
+    (повертаємо скорочену тривалість). None — лишається менше MIN_PLACE_DUR."""
     if mode == PAUSE:
         if start < -1e-6 or start + duration > tail_guard_start(video_duration, guard) + 1e-6:
             return None
         return duration
-    if start < -1e-6 or duration < MIN_PLACE_DUR or start + duration > video_duration + 1e-3:
+    if start < -1e-6 or duration <= 0 or video_duration - start < min(duration, MIN_PLACE_DUR) - 1e-6:
         return None
-    return duration
+    return trim_to_end(start, duration, video_duration)
+
+
+def trim_to_end(start: float, duration: float, video_duration: float) -> float:
+    """Тривалість Overlay, обрізана кінцем відео."""
+    return duration if start + duration <= video_duration + 1e-3 else round(video_duration - start, 2)
+
+
+def cut_by_end(start: float, duration: float, mode: str, video_duration: float) -> bool:
+    """Overlay закінчується рівно з відео (міг бути обрізаний): його тривалість не беремо за типову."""
+    return mode != PAUSE and video_duration > 0 and start + duration >= video_duration - 0.02
 
 
 def first_pause_start(start: float, duration: float, video_duration: float,
@@ -243,22 +282,21 @@ def pause_too_short(duration: float, video_duration: float) -> bool:
 def place_manual(start: float, duration: float, mode: str, video_duration: float,
                  guard: float | None = None) -> tuple[float, float] | None:
     """Ручне додавання / вставка / дублювання / перетягування з бібліотеки: (start, duration) або None — відмова.
-    Pause — як fit_before_tail. Overlay, що не доіграє до кінця, зсуваємо раніше, щоб закінчився рівно з відео;
-    якщо він довший за саме відео — відмова."""
+    Pause — як fit_before_tail. Overlay лишається на своєму місці й обрізається кінцем відео."""
     if mode == PAUSE:
         return (start, duration) if fit_before_tail(start, duration, mode, video_duration, guard) is not None else None
-    if duration < MIN_PLACE_DUR or duration > video_duration + 1e-3:
+    if duration <= 0 or video_duration < MIN_PLACE_DUR:
         return None
-    s = max(0.0, min(start, round(video_duration - duration, 2)))
-    return s, duration
+    s = max(0.0, min(start, latest_start(duration, mode, video_duration)))
+    return s, trim_to_end(s, duration, video_duration)
 
 
 def latest_start(duration: float, mode: str, video_duration: float, guard: float | None = None) -> float:
     """Найпізніший початок появи (перетягування на таймлайні): Pause — щоб закінчилась до захисного хвоста,
-    Overlay — так, щоб доіграв до кінця відео."""
+    Overlay — щоб до кінця відео лишилось хоч MIN_PLACE_DUR (решту обріже кінець відео)."""
     if mode == PAUSE:
         return max(0.0, round(tail_guard_start(video_duration, guard) - duration, 2))
-    return max(0.0, video_duration - duration)
+    return max(0.0, round(video_duration - min(duration, MIN_PLACE_DUR), 2))
 
 
 def overlaps(start: float, duration: float, others) -> bool:

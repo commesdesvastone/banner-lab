@@ -19,10 +19,10 @@ from core.settings import (DEFAULTS, apply_core_settings, load_settings, save_se
 tmp = os.path.join(tempfile.mkdtemp(), "settings.json")
 assert load_settings(tmp) == DEFAULTS, "файлу немає — значення за замовчуванням"
 assert DEFAULTS == {"auto_update_check": True, "autosave_s": 60, "export_folder": "",
-                    "hw_accel": True, "warn_no_banner": True, "tail_guard_s": 15, "auto_banner": True,
+                    "hw_accel": True, "warn_no_banner": True, "tail_guard_s": 15, "pause_video_min_s": 15, "auto_banner": True,
                     "export_parallel": 0, "fast_preview": True}, "типові = поточна поведінка"
 full = {"auto_update_check": False, "autosave_s": 300, "export_folder": "D:\\out",
-        "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 30, "auto_banner": False,
+        "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 30, "pause_video_min_s": 20, "auto_banner": False,
         "export_parallel": 3, "fast_preview": False, "future_key": 7}
 save_settings(full, tmp)
 assert load_settings(tmp) == full, "round-trip усіх ключів, невідомі ключі зберігаються"
@@ -59,7 +59,7 @@ apply_core_settings({"tail_guard_s": 0})
 assert timing.place_manual(57.0, 3.0, PAUSE, 60.0) == (57.0, 3.0), "0 — без хвоста (лише до кінця відео)"
 from core.pattern import auto_fill_profile
 from core.models import BannerProfile
-prof = BannerProfile(name="P", path="x.mp4", default_duration=5.0, auto_gap_min=4.0, auto_gap_max=4.0,
+prof = BannerProfile(name="P", path="x.mp4", default_duration=5.0, auto_interval=20.0,
                      auto_start=1.0)
 for guard, last_max in ((15, 45.0), (40, 20.0)):
     apply_core_settings({"tail_guard_s": guard})
@@ -193,13 +193,15 @@ notify_mod.ask_confirm = _orig_ask
 out_dir = tempfile.mkdtemp()
 d.k_update.setChecked(False)
 d.c_autosave.setCurrentIndex(d.c_autosave.findData(120)); d._set_folder(out_dir)
-d.k_hw.setChecked(False); d.k_warn.setChecked(False); d.s_tail.setValue(25)
+d.k_hw.setChecked(False); d.k_warn.setChecked(False); d.s_tail.setValue(25); d.s_after.setValue(18)
 assert d.b_apply.isEnabled()
 d.applied.connect(w.apply_settings)
 d.b_apply.click()
 saved = load_settings(settings_path())
 assert saved == {**DEFAULTS, "auto_update_check": False, "autosave_s": 120,
-                 "export_folder": out_dir, "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 25}, saved
+                 "export_folder": out_dir, "hw_accel": False, "warn_no_banner": False, "tail_guard_s": 25,
+                 "pause_video_min_s": 18}, saved
+assert timing.pause_video_min() == 18.0
 assert not d.b_apply.isEnabled() and d.isVisible() is False   # діалог не відкривався exec — просто не закрито
 assert w._settings == saved and timing.tail_guard() == 25.0 and exporter.hw_accel_enabled() is False
 assert not w._upd_timer.isActive() and w._autosave_timer.interval() == 120_000

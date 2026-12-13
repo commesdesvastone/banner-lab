@@ -76,15 +76,13 @@ def test_models_and_store():
     p1 = lib.add_profile("/tmp/fake_banner.mp4", "TestBanner")
     p1.default_duration = 6.0
     p1.auto_start = 4.0
-    p1.auto_gap_min = 10.0
-    p1.auto_gap_max = 15.0
+    p1.auto_interval = 12.5
     lib.save()
 
     lib2 = Library(lib_path)
     assert p1.id in lib2.profiles
     assert lib2.profiles[p1.id].default_duration == 6.0
-    assert lib2.profiles[p1.id].auto_gap_min == 10.0
-    assert lib2.profiles[p1.id].auto_gap_max == 15.0
+    assert lib2.profiles[p1.id].auto_interval == 12.5
 
     c = lib2.duplicate(p1.id)
     assert c.id != p1.id and "(копія)" in c.name
@@ -96,18 +94,12 @@ def test_models_and_store():
 
 
 def test_patterns_and_autofill():
-    prof = BannerProfile(name="B", default_duration=6.0, auto_start=5.0, auto_gap_min=10.0, auto_gap_max=15.0)
+    prof = BannerProfile(name="B", default_duration=6.0, auto_start=5.0, auto_interval=21.0)
     pls_p = auto_fill_profile(prof, 100.0, PAUSE)
-    assert len(pls_p) >= 3
-    for a, b in zip(pls_p, pls_p[1:]):
-        assert 10.0 <= round(b.start - (a.start + a.duration), 2) <= 15.0     # «пауза між» — від кінця попередньої
+    assert [p.start for p in pls_p] == [5.0, 20.0, 35.0, 50.0, 65.0]     # на таймлайні 5, 26, 47, 68, 89
 
     pls_o = auto_fill_profile(prof, 60.0, OVERLAY)
-    assert len(pls_o) >= 2
-    for a, b in zip(pls_o, pls_o[1:]):
-        gap = round(b.start - (a.start + a.duration), 2)
-        assert 10.0 <= gap <= 15.0
-        assert b.start + b.duration <= 60.01
+    assert [p.start for p in pls_o] == [5.0, 26.0, 47.0]
 
     tpl = PatternTemplate(name="P", mode=OVERLAY, start=10, interval=30, duration=8,
                           profile_ids=["x"], timing_mode="percent", end_margin=2, clamp_to_end=True)
@@ -229,7 +221,7 @@ def test_smart_pause_anim_and_dim():
     assert any(1.5 <= p <= 2.5 for p in pts), f"Silence not detected: {pts}"
 
     prof = BannerProfile(name="AnimDim", path=ban_v, scale=0.3, cx=0.5, cy=0.5,
-                         default_duration=1.5, auto_start=1.6, auto_gap_min=10.0, auto_gap_max=10.0,
+                         default_duration=1.5, auto_start=1.6, auto_interval=11.5,
                          anim_type="slide_up", anim_dur=0.25, bg_dim=50, bg_dim_fade=0.25, bg_zoom=True, bg_zoom_pct=6.0)
     # тривалість 12 с лише для розстановки (одна поява: друга припала б на 13,5 с — за кінцем «відео»)
     pls = auto_fill_profile(prof, 12.0, OVERLAY, silence_points=pts, snap_radius=1.0)

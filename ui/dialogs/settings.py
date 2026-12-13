@@ -182,8 +182,17 @@ class SettingsDialog(QDialog):
         row.addWidget(self.s_tail); row.addStretch(1)
         self._option(v, "Без Pause в останні секунди відео", row,
                      "Плашка Pause зупиняє відео, тож у самому кінці вона зайва. Діє для автозаповнення, "
-                     "ручного додавання, пачки й експорту. Overlay ставиться будь-де, якщо доіграє до кінця. "
+                     "ручного додавання, пачки й експорту. Overlay ставиться будь-де й обрізається кінцем відео. "
                      "0 — без обмеження. Типово 15 с.")
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.s_after = QSpinBox(); self.s_after.setRange(0, TAIL_GUARD_MAX); self.s_after.setSingleStep(1)
+        self.s_after.setSuffix(" с"); self.s_after.setFixedWidth(90)
+        self.s_after.valueChanged.connect(self._changed)
+        row.addWidget(self.s_after); row.addStretch(1)
+        self._option(v, "Мінімум відео після Pause", row,
+                     "Скільки секунд відео йде після кінця плашки Pause до наступної Pause і до кінця ролика. "
+                     "Діє для автозаповнення й пачки: зайняті таймінги пропускаються. Перша Pause на короткому "
+                     "відео ставиться завжди. Типово 15 с.")
         self.k_auto_banner = QCheckBox("Автоматично накладати останню плашку")
         self.k_auto_banner.toggled.connect(self._changed)
         self._option(v, None, self.k_auto_banner,
@@ -234,13 +243,15 @@ class SettingsDialog(QDialog):
         self.k_auto_banner.setChecked(bool(s.get("auto_banner", True)))
         self.k_fast.setChecked(bool(s.get("fast_preview", True)))
         self.c_par.setCurrentIndex(max(0, self.c_par.findData(int(s.get("export_parallel", 0) or 0))))
+        self.s_after.setValue(int(s.get("pause_video_min_s", 15)))
 
     def collect(self) -> dict:
         out = dict(self.settings)
         out.update(auto_update_check=self.k_update.isChecked(),
                    autosave_s=int(self.c_autosave.currentData()), export_folder=self._folder,
                    hw_accel=self.k_hw.isChecked(), warn_no_banner=self.k_warn.isChecked(),
-                   tail_guard_s=self.s_tail.value(), auto_banner=self.k_auto_banner.isChecked(),
+                   tail_guard_s=self.s_tail.value(), pause_video_min_s=self.s_after.value(),
+                   auto_banner=self.k_auto_banner.isChecked(),
                    fast_preview=self.k_fast.isChecked(), export_parallel=int(self.c_par.currentData()))
         return out
 

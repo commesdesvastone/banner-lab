@@ -195,7 +195,7 @@ class QueueMixin:
             # «авто» — лише якщо експорт справді сам розставить плашки (не очищене відео і є профіль)
             # (окреме відео експорт не заповнює сам — там «авто» не буває)
             auto = has_q and path not in self._queue_cleared and bool(self.cur_profile() or self.project.placements)
-            reason = self.__dict__.get("_queue_skip_reason", {}).get(path)
+            reason = getattr(self, "_queue_skip_reason", {}).get(path)
             sub = f"{len(pls)} плашок" if pls else (reason or ("авто" if auto else "без плашок"))
             ico = self._thumb_icon(("vid", path), path, None, size=QUEUE_ICON, checker=False)
             if ("vid", path) in self._thumb_pending:

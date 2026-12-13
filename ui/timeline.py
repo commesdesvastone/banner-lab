@@ -8,7 +8,7 @@ from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QPolyg
 from PySide6.QtWidgets import QWidget, QMenu
 from core.models import PAUSE
 from core.timing import (latest_start, output_duration, output_segments, output_time, overlaps, pause_windows,
-                         source_at, tail_guard_start)
+                         source_at, tail_guard_start, trim_to_end)
 
 LEFT, EDGE = 84, 7          # LEFT: колонка з назвами доріжок (Відео / Pause / Overlay)
 C_PAUSE = (QColor("#ff4777"), QColor("#d91b4c"))
@@ -450,7 +450,7 @@ class TimelineWidget(QWidget):
                         raw_o = max(0.0, s2 - d["dur"]); self._snap_t = sn2
                 ex = d.get("group") or ()             # зсув рахуємо в часі без пауз, що рухаються разом із нею
                 raw_s = max(0.0, d["start"] + self._src_for(p, raw_o, ex) - self._src_for(p, d["out0"], ex))
-                if self.ctx.info:               # Pause — не в захисний хвіст; Overlay — доіграє до кінця відео
+                if self.ctx.info:               # Pause — не в захисний хвіст; Overlay — обрізається кінцем відео
                     raw_s = min(raw_s, latest_start(d["dur"], p.mode, self.ctx.info.duration))
                 if d.get("group"):              # усі вибрані зсуваються на той самий час у межах правил
                     delta = raw_s - d["start"]
@@ -462,8 +462,12 @@ class TimelineWidget(QWidget):
                         q = self.ctx.placement_by_id(gid)
                         if q is not None:
                             q.start = round(max(0.0, s0 + delta), 2)
+                            if _mo != PAUSE and self.ctx.info:
+                                q.duration = trim_to_end(q.start, _du, self.ctx.info.duration)
                     self.edited.emit(p.id); self.update(); return
                 p.start = round(raw_s, 2)
+                if p.mode != PAUSE and self.ctx.info:     # назад у межах того ж перетягування — довжина повертається
+                    p.duration = trim_to_end(p.start, d["dur"], self.ctx.info.duration)
             elif d["zone"] == "r":
                 o_e = max(d["out0"] + 0.1, d["out0"] + d["dur"] + dt)
                 if targets:

@@ -38,7 +38,9 @@ w = MainWindow(); w.resize(1400, 900); w.show(); wait()
 w._settings["auto_banner"] = False      # автоплашка — tests/test_auto_banner.py
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
-p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 4.0, 4.0, 3.0, 2.0
+p.auto_smart_pause, p.auto_interval, p.default_duration, p.auto_start = False, 10.0, 3.0, 2.0
+from core.timing import set_pause_video_min
+set_pause_video_min(0)          # тут перевіряємо інше: потрібні щільні Pause (мінімум відео після Pause — у test_timing)
 w.open_single_video(V); wait()
 w.fill_profile_full(p); wait()
 pls = sorted(w.project.placements, key=lambda x: x.start)

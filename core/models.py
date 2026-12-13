@@ -1,10 +1,12 @@
 """Моделі даних: профіль банера, поява (placement), проєкт."""
 from __future__ import annotations
 import json
+import math
 import uuid
 from dataclasses import dataclass, field, asdict, fields
 
 PAUSE, OVERLAY = "pause", "overlay"
+PAUSE_VIDEO_MIN_S = 15.0     # типово: стільки секунд відео йде після кінця Pause до наступної Pause / кінця відео
 
 
 def new_id() -> str:
@@ -34,8 +36,7 @@ class BannerProfile:
     fade_out: float = 0.0
     default_duration: float = 6.0
     auto_start: float = 5.0      # перша поява на відео (с)
-    auto_gap_min: float = 10.0   # мін. пауза між плашками (с)
-    auto_gap_max: float = 15.0   # макс. пауза між плашками (с)
+    auto_interval: float = 10.0  # крок таймінгів (с): появи на auto_start + i·auto_interval, від початку до початку
     auto_mode: str = PAUSE       # режим автозаповнення для профілю
     auto_smart_pause: bool = True    # діалог «Додати на відео»: розумна пауза (у проміжки мовлення)
     auto_snap_radius: float = 1.5    # ± с для розумної паузи
@@ -57,7 +58,13 @@ class BannerProfile:
 
     def to_dict(self): return asdict(self)
     @staticmethod
-    def from_dict(d): return _from(BannerProfile, d)
+    def from_dict(d):
+        if "auto_interval" not in d:       # до 1.7: «пауза між» від кінця появи (auto_gap_min/max) → крок таймінгів
+            gap = float(d.get("auto_gap_min", 10.0))
+            if d.get("auto_mode", PAUSE) == PAUSE:
+                gap = max(gap, PAUSE_VIDEO_MIN_S)
+            d = {**d, "auto_interval": float(math.ceil(float(d.get("default_duration", 6.0)) + gap - 1e-6))}
+        return _from(BannerProfile, d)
 
 
 @dataclass
@@ -114,16 +121,18 @@ REMEMBER_KEYS = ("cx", "cy", "scale", "rotation", "fade_in", "fade_out", "anim_t
                  "bg_dim", "bg_dim_fade", "bg_zoom", "bg_zoom_pct", "audio")
 
 
-def remember_use(prof: BannerProfile, pl: Placement) -> bool:
+def remember_use(prof: BannerProfile, pl: Placement, cut_by_end: bool = False) -> bool:
     """Запам'ятати в профілі налаштування появи (позиція, розмір, ефекти, режим, тривалість).
+    cut_by_end — поява обрізана кінцем відео (timing.cut_by_end): її коротка тривалість не стає типовою.
     Повертає True, якщо щось змінилось (тоді library.json варто зберегти)."""
     r = pl.resolved(prof)
     r["audio"] = pl.audio
     lu = {k: r[k] for k in REMEMBER_KEYS if r.get(k) is not None}
-    changed = lu != prof.last_used or prof.auto_mode != pl.mode or abs(prof.default_duration - pl.duration) > 1e-6
+    dur = prof.default_duration if cut_by_end else round(float(pl.duration), 2)
+    changed = lu != prof.last_used or prof.auto_mode != pl.mode or abs(prof.default_duration - dur) > 1e-6
     prof.last_used = lu
     prof.auto_mode = pl.mode
-    prof.default_duration = round(float(pl.duration), 2)
+    prof.default_duration = dur
     return changed
 
 

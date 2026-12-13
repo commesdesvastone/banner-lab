@@ -453,6 +453,7 @@ class BuildMixin:
         self.c_prof = QComboBox()
         from .common import DurationField, TimeSpin, segmented
         self.s_start = TimeSpin(0, 36000, 0.1)
+        self.s_start.setKeyboardTracking(False)      # Overlay обрізається кінцем відео — лише за остаточним числом
         # Довжина появи ≤ довжини кліпу плашки: поле + пресети + «Макс» + повзунок (core.timing.clip_play_length)
         self.dur_field = DurationField(5.0, decimals=2, embed_spin=False,
                                        hint_cb=lambda m: self.statusBar().showMessage(m, 4000))
@@ -696,7 +697,7 @@ class BuildMixin:
 
     def build_new_defaults(self):
         """«Поява», коли на таймлайні нічого не вибрано: налаштування профілю для нових плашок
-        (режим, тривалість, перша поява, пауза між появами, позиція). Наявні появи не змінюються."""
+        (режим, тривалість, таймінги, позиція). Наявні появи не змінюються."""
         from .common import segmented
         from .common import ElideLabel
         # Сітка як у вкладці «Ефекти»: колонка підписів однакової ширини, поля на всю другу колонку
@@ -707,20 +708,19 @@ class BuildMixin:
         g.addWidget(self.seg_nd_mode, 0, 0, 1, 2)
         self.s_nd_dur = spin(0.2, 3600, 0.5, 2, " с")
         self.s_nd_start = spin(0, 36000, 0.5, 2, " с")
-        self.s_nd_gap_min, self.s_nd_gap_max = spin(0, 3600, 0.5, 1, " с"), spin(0, 3600, 0.5, 1, " с")
+        self.s_nd_interval = spin(0.5, 3600, 0.5, 1, " с")
+        self.s_nd_interval.setToolTip("Від початку однієї появи до початку наступної")
         grow = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        for sp in (self.s_nd_dur, self.s_nd_start, self.s_nd_gap_min, self.s_nd_gap_max):
+        for sp in (self.s_nd_dur, self.s_nd_start, self.s_nd_interval):
             sp.setSizePolicy(grow); sp.setMinimumWidth(0)
-        gap = QWidget(); gh = QHBoxLayout(gap); gh.setContentsMargins(0, 0, 0, 0); gh.setSpacing(4)
-        dash = QLabel("–"); dash.setObjectName("dim")
-        gh.addWidget(self.s_nd_gap_min, 1); gh.addWidget(dash); gh.addWidget(self.s_nd_gap_max, 1)
+        self.lbl_nd_times = QLabel(""); self.lbl_nd_times.setObjectName("dim"); self.lbl_nd_times.setWordWrap(True)
         self.lbl_nd_pos = ElideLabel(""); self.lbl_nd_pos.setMinimumHeight(self.s_nd_dur.sizeHint().height())
         self.b_nd_reset_pos = QPushButton("Скинути позицію"); self.b_nd_reset_pos.setObjectName("small")
         self.b_nd_reset_pos.setToolTip("Нові плашки стануть у типову позицію профілю (а не там, де була остання)")
         pos_btn = QWidget(); pb = QHBoxLayout(pos_btn); pb.setContentsMargins(0, 0, 0, 0)
         pb.addWidget(self.b_nd_reset_pos); pb.addStretch(1)
         rows = [("Тривалість:", self.s_nd_dur), ("Перша поява:", self.s_nd_start),
-                ("Пауза між:", gap), ("Позиція:", self.lbl_nd_pos), ("", pos_btn)]
+                ("Кожні:", self.s_nd_interval), ("Позиція:", self.lbl_nd_pos), ("", pos_btn)]
         for r, (title, field) in enumerate(rows, start=1):
             lb = QLabel(title); lb.setMinimumHeight(self.s_nd_dur.sizeHint().height())
             lb.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -728,11 +728,11 @@ class BuildMixin:
         hint = QLabel("Зміни зберігаються в профіль і діють на нові плашки; наявні не змінюються. "
                       "Позицію бере остання змінена поява цієї плашки.")
         hint.setObjectName("dim"); hint.setWordWrap(True)
-        g.addWidget(hint, len(rows) + 1, 0, 1, 2)
+        g.addWidget(self.lbl_nd_times, len(rows) + 1, 0, 1, 2)
+        g.addWidget(hint, len(rows) + 2, 0, 1, 2)
         self.s_nd_dur.valueChanged.connect(lambda x: self.set_new_default("default_duration", x))
         self.s_nd_start.valueChanged.connect(lambda x: self.set_new_default("auto_start", x))
-        self.s_nd_gap_min.valueChanged.connect(lambda x: self.set_new_default("auto_gap_min", x))
-        self.s_nd_gap_max.valueChanged.connect(lambda x: self.set_new_default("auto_gap_max", x))
+        self.s_nd_interval.valueChanged.connect(lambda x: self.set_new_default("auto_interval", x))
         self.b_nd_reset_pos.clicked.connect(self.reset_new_default_position)
         return w
 

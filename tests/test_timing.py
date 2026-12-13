@@ -95,22 +95,22 @@ def test_tail_guard():
     assert fit_before_tail(40.0, 5.0, PAUSE, 60.0) == 5.0
     assert fit_before_tail(41.0, 5.0, PAUSE, 60.0) is None
     assert fit_before_tail(45.0, 5.0, PAUSE, 60.0) is None
-    # Overlay: хвоста немає, але має доіграти до кінця відео повністю (не обрізається)
+    # Overlay: хвоста немає, не вистачає місця — обрізається кінцем відео
     assert fit_before_tail(50.0, 5.0, OVERLAY, 60.0) == 5.0
     assert fit_before_tail(55.0, 5.0, OVERLAY, 60.0) == 5.0         # закінчується рівно з відео
-    assert fit_before_tail(56.0, 5.0, OVERLAY, 60.0) is None        # не доіграє — пропустити
-    # ручне додавання: Pause як вище; Overlay зсувається раніше; довший за відео — відмова
+    assert fit_before_tail(56.0, 5.0, OVERLAY, 60.0) == 4.0
+    assert fit_before_tail(59.9, 5.0, OVERLAY, 60.0) is None        # менше MIN_PLACE_DUR — пропустити
+    # ручне додавання: Pause як вище; Overlay лишається на місці й обрізається
     assert place_manual(40.0, 5.0, PAUSE, 60.0) == (40.0, 5.0) and place_manual(44.0, 5.0, PAUSE, 60.0) is None
     assert place_manual(50.0, 5.0, OVERLAY, 60.0) == (50.0, 5.0)
-    assert place_manual(58.0, 5.0, OVERLAY, 60.0) == (55.0, 5.0)
-    assert place_manual(2.0, 8.0, OVERLAY, 6.0) is None
-    assert place_manual(5.0, 4.0, OVERLAY, 6.0) == (2.0, 4.0)       # коротке відео: Overlay можна, Pause — ні
+    assert place_manual(58.0, 5.0, OVERLAY, 60.0) == (58.0, 2.0)
+    assert place_manual(2.0, 8.0, OVERLAY, 6.0) == (2.0, 4.0)
+    assert place_manual(5.0, 4.0, OVERLAY, 6.0) == (5.0, 1.0)       # коротке відео: Overlay можна, Pause — ні
     assert place_manual(1.0, 4.0, PAUSE, 6.0) is None
     # таймлайн: найпізніший старт
-    assert latest_start(5.0, PAUSE, 60.0) == 40.0 and latest_start(5.0, OVERLAY, 60.0) == 55.0
+    assert latest_start(5.0, PAUSE, 60.0) == 40.0 and latest_start(5.0, OVERLAY, 60.0) == 59.75
     for mode in (PAUSE, OVERLAY):
-        prof = BannerProfile(name="G", path=BAN, default_duration=4.0, auto_start=2.0, auto_gap_min=3.0,
-                             auto_gap_max=3.0)
+        prof = BannerProfile(name="G", path=BAN, default_duration=4.0, auto_start=2.0, auto_interval=7.0)
         pls = auto_fill_profile(prof, 60.0, mode)
         assert pls, mode
         if mode == PAUSE:
@@ -118,7 +118,8 @@ def test_tail_guard():
             # коротке відео цілком у захисній зоні: одна Pause з м'яким хвостом (з першої появи), не більше
             assert [(p.start, p.duration) for p in auto_fill_profile(prof, 11.0, mode)] == [(2.0, 4.0)]
         else:
-            assert all(p.start + p.duration <= 60.0 + 1e-6 and p.duration == 4.0 for p in pls), [(p.start, p.duration) for p in pls]
+            assert all(p.start + p.duration <= 60.0 + 1e-6 for p in pls)
+            assert [p.duration for p in pls] == [4.0] * 8 + [2.0]   # 2, 9, … 51, 58: остання обрізана
             assert max(p.start for p in pls) > 45.0                 # Overlay ставиться і в останні 15 с
             assert auto_fill_profile(prof, 11.0, mode)              # коротке відео: Overlay можна
         t = PatternTemplate(mode=mode, start=1.0, interval=5.0, duration=3.0, profile_ids=[prof.id])
@@ -128,24 +129,25 @@ def test_tail_guard():
             assert not any(overlaps(a.start, a.duration, [(b.start, b.duration)]) for a, b in zip(gen, gen[1:]))
         else:
             assert all(p.start + p.duration <= 60.0 + 1e-6 for p in gen)
-    print("[OK] tail guard: Pause not in the last 15 s, Overlay only if it plays to the end")
+    print("[OK] tail guard: Pause not in the last 15 s, Overlay cut by the end")
 
 
 def test_pause_tail_and_no_overlap():
     """Баг: хвіст 10 с, відео 23.5 с, Pause 8.1 с з 5 с, пауза між 8 с → було 5.0–13.1 і 13.0–21.1
     (друга налазила на першу і заходила в останні 10 с). Має бути одна поява."""
     import random
-    from core.timing import set_tail_guard, tail_guard
-    old = tail_guard()
+    from core.pattern import output_starts
+    from core.timing import pause_video_min, set_pause_video_min, set_tail_guard, tail_guard
+    old, old_after = tail_guard(), pause_video_min()
     try:
         set_tail_guard(10)
-        prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=5.0, auto_gap_min=8.0,
-                             auto_gap_max=8.0, auto_mode=PAUSE)
+        prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=5.0, auto_interval=16.0,
+                             auto_mode=PAUSE)
         pls = auto_fill_profile(prof, 23.5, PAUSE, max_duration=8.1)
         assert [(p.start, p.duration) for p in pls] == [(5.0, 8.1)], [(p.start, p.duration) for p in pls]
         # розумна пауза не тягне появу раніше (було: паузи мовлення до «старту + пауза між» підтягували назад)
-        pls = auto_fill_profile(prof, 60.0, PAUSE, silence_points=[12.0, 20.5, 21.9, 33.0], snap_radius=1.5)
-        assert [p.start for p in pls][:2] == [5.0, 21.9], [p.start for p in pls]
+        pls = auto_fill_profile(prof, 60.0, PAUSE, silence_points=[4.0, 20.5, 21.9, 33.0], snap_radius=1.5)
+        assert [p.start for p in pls] == [5.0, 28.9], [p.start for p in pls]      # на таймлайні 5 і 37
         # ручне додавання: Pause у хвості — відмова; на іншу Pause — зсув одразу за неї; немає місця — відмова
         assert place_manual(6.0, 8.1, PAUSE, 23.5) is None
         assert place_pause_free(3.0, 2.0, [(5.0, 8.1)], 60.0) == (3.0, 2.0)
@@ -157,15 +159,22 @@ def test_pause_tail_and_no_overlap():
         for _ in range(400):
             g = rnd.choice([0, 5, 10, 15, 30]); set_tail_guard(g)
             vd = rnd.uniform(3.0, 180.0)
-            gmin = rnd.uniform(0.5, 12.0); gmax = gmin + rnd.choice([0.0, rnd.uniform(0.0, 8.0)])
+            after = rnd.choice([0, 10, 15, 20]); set_pause_video_min(after)
+            step = rnd.uniform(0.5, 40.0); snap = rnd.uniform(0, 3.0)
             pr = BannerProfile(name="R", path=BAN, default_duration=rnd.uniform(0.5, 15.0),
-                               auto_start=rnd.uniform(0.0, 20.0), auto_gap_min=gmin, auto_gap_max=gmax)
+                               auto_start=rnd.uniform(0.0, 20.0), auto_interval=step)
             mode = rnd.choice([PAUSE, OVERLAY])
             sil = sorted(rnd.uniform(0, vd) for _ in range(rnd.randint(0, 30)))
-            out = auto_fill_profile(pr, vd, mode, silence_points=sil, snap_radius=rnd.uniform(0, 3.0))
-            for a, b in zip(out, out[1:]):
-                assert b.start >= a.start + a.duration + gmin - 0.02, (vd, g, mode, [(p.start, p.duration) for p in out])
-            for p in out:
+            out = auto_fill_profile(pr, vd, mode, silence_points=sil, snap_radius=snap)
+            ts = output_starts(out)
+            for a, b, ta, tb in zip(out, out[1:], ts, ts[1:]):
+                assert tb >= ta + a.duration + (after if mode == PAUSE else 0) - 0.03, (vd, g, mode, ts)
+                assert not overlaps(b.start, b.duration - 0.02, [(a.start, a.duration - 0.02)])
+            for j, (p, t_) in enumerate(zip(out, ts)):
+                off = (t_ - pr.auto_start) % step         # сітка не «пливе»: пізніше таймінгу не більш як на snap
+                assert j == 0 or off <= snap + 0.03 or step - off < 0.03, (p.start, pr.auto_start, step, snap)
+                if mode == PAUSE and j > 0:
+                    assert p.start <= vd - after + 0.02 and p.start + p.duration <= vd - g + 0.02, (vd, g, after, p.start)
                 if mode == PAUSE and len(out) > 1:
                     assert p.start + p.duration <= vd - g + 0.02, (vd, g, p.start, p.duration)
                 elif mode == PAUSE:     # єдина Pause: хвіст м'який, але до кінця відео
@@ -173,7 +182,7 @@ def test_pause_tail_and_no_overlap():
                 else:
                     assert p.start + p.duration <= vd + 0.01
     finally:
-        set_tail_guard(old)
+        set_tail_guard(old); set_pause_video_min(old_after)
     print("[OK] Pause ends before the tail, appearances never overlap (23.5 s / 8.1 s / tail 10 s → one appearance)")
 
 
@@ -182,7 +191,7 @@ def test_no_banner_loop():
     assert abs(clip_play_length(raw) - 3.0) < 0.05
     assert abs(clip_play_length(raw, 0.5, 0.5, 2.0) - 1.0) < 0.05      # обрізка й швидкість
     assert clip_play_length(0.0) is None and clip_play_length(None) is None   # зображення — без обмеження
-    prof = BannerProfile(name="L", path=BAN, default_duration=8.0, auto_start=1.0, auto_gap_min=5.0, auto_gap_max=5.0)
+    prof = BannerProfile(name="L", path=BAN, default_duration=8.0, auto_start=1.0, auto_interval=13.0)
     pls = auto_fill_profile(prof, 60.0, PAUSE, max_duration=clip_play_length(raw))
     assert pls and all(p.duration <= 3.0 + 0.05 for p in pls), [p.duration for p in pls]
     # старий проєкт: поява 8 с при кліпі 3 с — експорт не зациклює і обрізає до довжини кліпу
@@ -258,8 +267,8 @@ def test_short_video_at_least_one_pause():
         assert first_pause_start(5.0, 8.1, 10.0, guard=15) == 1.9
         assert first_pause_start(0.0, 8.1, 8.0) is None and pause_too_short(8.1, 8.0)
         assert not pause_too_short(8.1, 23.5)
-        prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=7.0, auto_gap_min=8.0,
-                             auto_gap_max=8.0, auto_mode=PAUSE)
+        prof = BannerProfile(name="COLOMBIA", path=BAN, default_duration=8.1, auto_start=7.0, auto_interval=16.0,
+                             auto_mode=PAUSE)
         pls = auto_fill_profile(prof, 23.5, PAUSE, max_duration=8.1)
         assert [(p.start, p.duration) for p in pls] == [(5.4, 8.1)], [(p.start, p.duration) for p in pls]
         assert [p.start for p in auto_fill_profile(prof, 18.0, PAUSE, max_duration=8.1)] == [7.0]   # лише одна
@@ -267,14 +276,63 @@ def test_short_video_at_least_one_pause():
         prof.auto_start = 5.0
         assert [(p.start, p.duration) for p in auto_fill_profile(prof, 22.4, PAUSE, max_duration=8.1)] == [(5.0, 8.1)]
         assert auto_fill_profile(prof, 8.0, PAUSE, max_duration=8.1) == []        # Pause довша за відео
-        # Overlay без змін: на 23,5 с з 5 с вміщається як і раніше
-        assert [p.start for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [5.0]
+        # Overlay: 5 і 21 с, другий обрізається кінцем відео
+        assert [(p.start, p.duration) for p in auto_fill_profile(prof, 23.5, OVERLAY, max_duration=8.1)] == [(5.0, 8.1), (21.0, 2.5)]
     finally:
         set_tail_guard(old)
     print("[OK] short video: at least one Pause before the tail guard")
 
 
+def test_fixed_timings():
+    """Таймінги: auto_start + i·auto_interval від початку до початку; Overlay до кінця; мінімум відео після Pause."""
+    from core.models import remember_use
+    from core.pattern import output_starts, planned_times
+    from core.timing import cut_by_end, pause_video_min
+    assert pause_video_min() == 15.0
+
+    def st(mode, vd, **kw):
+        busy = kw.pop("busy", None); sil = kw.pop("sil", None)
+        prof = BannerProfile(name="T", path=BAN, **{"auto_start": 5.0, "auto_interval": 10.0, "default_duration": 6.0, **kw})
+        pls = auto_fill_profile(prof, vd, mode, silence_points=sil, busy=busy)
+        return list(zip(output_starts(pls, busy), [p.duration for p in pls]))      # час готового ролика = таймлайн
+    assert st(OVERLAY, 48.0) == [(5, 6), (15, 6), (25, 6), (35, 6), (45, 3)]
+    assert [s for s, _ in st(OVERLAY, 60.0, default_duration=12.0)] == [5, 25, 45]      # зайняті таймінги — пропуск
+    assert st(OVERLAY, 60.0, default_duration=12.0)[-1] == (45, 12)
+    assert [s for s, _ in st(OVERLAY, 30.0, default_duration=10.0)] == [5, 15, 25]      # впритул — можна
+    # Pause: 5–11, далі щонайменше 15 с відео → не раніше 26 → таймінг 35; наприкінці теж 15 с.
+    # Секунди — на таймлайні; у часі самого відео це 5, 29, 53 (кожна Pause подовжує ролик на 6 с)
+    raw = auto_fill_profile(BannerProfile(name="T", path=BAN, auto_interval=10.0, default_duration=6.0), 75.0, PAUSE)
+    assert [p.start for p in raw] == [5, 29, 53]
+    assert [s for s, _ in st(PAUSE, 75.0)] == [5, 35, 65]
+    assert [s for s, _ in st(PAUSE, 73.9)] == [5, 35]
+    assert [s for s, _ in st(PAUSE, 72.0, auto_interval=21.0)] == [5, 26, 47, 68]
+    # Pause іншої плашки — той самий мінімум з обох боків
+    assert [s for s, _ in st(PAUSE, 102.0, busy=[(29.0, 6.0)])] == [5, 65, 95]        # чужа Pause — на 35
+    assert st(PAUSE, 60.0, busy=[(5.0, 6.0)]) == [(35, 6)]
+    assert [s for s, _ in st(OVERLAY, 30.0, busy=[(5.0, 6.0)])] == [15, 25, 35]       # 5–11 стоїть чужа Pause
+    assert st(PAUSE, 90.0, busy=[(5.0, 6.0), (29.0, 6.0)]) == [(65, 6)]
+    # розумна пауза зсуває лише одну появу, сітка лишається
+    assert [s for s, _ in st(OVERLAY, 30.0, sil=[6.0, 14.5])] == [6, 15, 25]
+    # Pause, зсунута на 1 с, відсуває наступну рівно настільки, щоб лишилось 15 с, а не на цілий крок
+    assert [s for s, _ in st(PAUSE, 62.0, auto_interval=21.0, sil=[6.0])] == [6, 27, 48]
+    prof = BannerProfile(name="T", path=BAN, auto_mode=OVERLAY, auto_interval=10.0)
+    assert planned_times(prof, 40.0) == "Появи: 5, 15, 25, 35 с (усього 4)"
+    # старі профілі: «пауза між» → крок від початку до початку
+    def mig(**kw):
+        d = BannerProfile(name="O").to_dict(); d.pop("auto_interval"); d.update(kw)
+        return BannerProfile.from_dict(d).auto_interval
+    assert mig(default_duration=10.77, auto_mode=OVERLAY, auto_gap_min=10.0, auto_gap_max=12.0) == 21.0
+    assert mig(default_duration=8.1, auto_mode=PAUSE, auto_gap_min=8.0) == 24.0         # не менше 15 с відео
+    assert BannerProfile.from_dict(BannerProfile(auto_interval=7.5).to_dict()).auto_interval == 7.5
+    # обрізана кінцем відео поява не змінює типову тривалість профілю
+    pl = Placement(profile_id=prof.id, mode=OVERLAY, start=45.0, duration=3.0)
+    remember_use(prof, pl, cut_by_end(pl.start, pl.duration, pl.mode, 48.0))
+    assert prof.default_duration == 6.0
+    print("[OK] fixed timings, Overlay to the very end, minimum video after Pause, old profiles migrate")
+
+
 if __name__ == "__main__":
+    test_fixed_timings()
     test_preview_matches_export()
     test_tail_guard()
     test_pause_tail_and_no_overlap()

@@ -26,6 +26,7 @@ DEFAULTS: dict = {
     "auto_banner": True,           # остання використана плашка сама стає на нові відео
     "export_parallel": 0,          # скільки відео експортувати одночасно; 0 — авто (за відеокартою)
     "fast_preview": True,          # легка копія для прев'ю важких відео (вище 1080p або високий бітрейт)
+    "pause_video_min_s": 15,       # після кінця Pause відео йде щонайменше N с (до наступної Pause і до кінця)
 }
 
 
@@ -48,11 +49,12 @@ def _valid(s: dict) -> dict:
     ep = out.get("export_parallel")
     if isinstance(ep, bool) or not isinstance(ep, int) or not 0 <= ep <= 4:
         out["export_parallel"] = DEFAULTS["export_parallel"]
-    g = out.get("tail_guard_s")
-    if isinstance(g, bool) or not isinstance(g, (int, float)):
-        out["tail_guard_s"] = DEFAULTS["tail_guard_s"]
-    else:
-        out["tail_guard_s"] = int(min(TAIL_GUARD_MAX, max(0, round(g))))
+    for k in ("tail_guard_s", "pause_video_min_s"):
+        g = out.get(k)
+        if isinstance(g, bool) or not isinstance(g, (int, float)):
+            out[k] = DEFAULTS[k]
+        else:
+            out[k] = int(min(TAIL_GUARD_MAX, max(0, round(g))))
     return out
 
 
@@ -76,9 +78,10 @@ def save_settings(s: dict, path: Path | str | None = None) -> bool:
 
 
 def apply_core_settings(s: dict) -> None:
-    """Передати в core те, що діє без Qt: захисний хвіст Pause (timing) і апаратне прискорення (exporter)."""
+    """Передати в core те, що діє без Qt: захисний хвіст і мінімум відео після Pause (timing), апаратне прискорення (exporter)."""
     from . import batch, exporter, timing
     timing.set_tail_guard(s.get("tail_guard_s", DEFAULTS["tail_guard_s"]))
+    timing.set_pause_video_min(s.get("pause_video_min_s", DEFAULTS["pause_video_min_s"]))
     exporter.set_hw_accel(bool(s.get("hw_accel", True)))
     batch.set_workers_override(int(s.get("export_parallel", 0) or 0))
 

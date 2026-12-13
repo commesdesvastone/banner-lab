@@ -185,8 +185,10 @@ def view_pt(fx, fy):
     return QPointF(w.view.mapFromScene(QPointF(fx * W, fy * H)))
 real_dur = w.info.duration; w.info.duration = 40.0          # 10-секундне тестове відео: щоб місце було поза хвостом
 # налаштування діалогу «Додати на відео» цього профілю + позиція з останнього використання
-prof.auto_mode = "pause"; prof.default_duration = 3.0; prof.auto_start = 2.0; prof.auto_gap_min = prof.auto_gap_max = 5.0
+prof.auto_mode = "pause"; prof.default_duration = 3.0; prof.auto_start = 2.0; prof.auto_interval = 11.0      # на таймлайні 2, 13, 24 = у часі відео 2, 10, 18
 prof.auto_smart_pause = False; prof.auto_replace = True
+from core.timing import set_pause_video_min
+set_pause_video_min(0)          # тут перевіряємо інше: потрібні щільні Pause (мінімум відео після Pause — у test_timing)
 prof.last_used = dict(cx=0.3, cy=0.2, scale=0.45, fade_in=0.4)
 w.selected_id = None; w.project.placements = []; w.refresh_all()
 w.seek(3.0, throttle=False); app.processEvents()
@@ -227,11 +229,11 @@ w.project.placements = []; w.refresh_all()
 card = next(plw.item(i) for i in range(plw.count()) if plw.item(i).data(Qt.ItemDataRole.UserRole) == prof.id)
 plw.itemDoubleClicked.emit(card); app.processEvents()
 assert nodid(w.project.placements) == dropped, "подвійний клік = перетягування"
-# коротке відео: Pause нікуди не вміщається — відмова з повідомленням
+# коротке відео, усе в захисному хвості: «хоча б одна плашка» — рівно одна Pause на першому таймінгу
 w.info.duration = real_dur; w.project.placements = []; w.refresh_all()
 w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
 print("tail drop:", w.statusBar().currentMessage().encode("unicode_escape")[:60])
-assert w.project.placements == [] and "не додано" in w.statusBar().currentMessage(), "Pause у хвості — відмова"
+assert [x.start for x in w.project.placements] == [2.0], "коротке відео — одна Pause"
 # профіль запам'ятовує, як появу змінили
 w.info.duration = 40.0; w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
 new = w.project.placements[0]
@@ -250,8 +252,8 @@ from core.models import PAUSE
 D_ = w.info.duration                                   # 10-секундне тестове відео: усе — у хвості Pause
 assert w._place_manual(D_ - 1.0, 2.0, PAUSE) is None and "Pause" in w.statusBar().currentMessage()
 assert w._place_manual(2.0, 2.0, OVERLAY) == (2.0, 2.0)
-assert w._place_manual(D_ - 1.0, 2.0, OVERLAY) == (round(D_ - 2.0, 2), 2.0), "Overlay зсувається, щоб доіграти до кінця"
-assert w._place_manual(1.0, D_ + 1.0, OVERLAY) is None, "Overlay, довший за відео, — відмова"
+assert w._place_manual(D_ - 1.0, 2.0, OVERLAY) == (D_ - 1.0, 1.0), "Overlay обрізається кінцем відео"
+assert w._place_manual(1.0, D_ + 1.0, OVERLAY) == (1.0, round(D_ - 1.0, 2)), "довший за відео — теж обрізається"
 # перемикання Overlay → Pause у хвості відхиляється, режим лишається
 w.selected_id = pl.id; w.refresh_all(); app.processEvents(); assert pl.mode == OVERLAY
 w.set_placement_attr("mode", PAUSE); app.processEvents()
@@ -269,22 +271,33 @@ QTest.mousePress(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, 
 QTest.mouseMove(tl, QPoint(x[0] + int(tl.pps * 30), x[1]))
 QTest.mouseRelease(tl, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, QPoint(x[0] + int(tl.pps * 30), x[1]))
 print("timeline overlay end", pl.start + pl.duration, "video", D_); assert pl.start + pl.duration <= D_ + 1e-6
-# Overlay перетягуванням на 10-секундне відео (хвіст Pause тут — усе відео): ставиться, доки доіграє до кінця
-prof.auto_mode = OVERLAY; prof.auto_replace = False; prof.default_duration = 3.0
+assert abs(pl.start + pl.duration - D_) < 0.02 and pl.duration < 1.0, "Overlay заходить до самого кінця й обрізається"
+# інспектор: старт і тривалість Overlay обрізаються кінцем відео; типова тривалість профілю від цього не коротшає
+w.selected_id = pl.id; w.refresh_all(); prof.default_duration = 5.0
+w.set_placement_attr("start", 2.0); w.set_placement_attr("duration", 5.0); app.processEvents()
+assert (pl.start, pl.duration) == (2.0, 5.0)
+w.set_placement_attr("start", round(D_ - 2.0, 2)); app.processEvents()
+assert abs(pl.duration - 2.0) < 0.02 and prof.default_duration == 5.0, (pl.duration, prof.default_duration)
+w.set_placement_attr("start", D_ + 5.0); app.processEvents()
+assert pl.start < D_ and pl.start + pl.duration <= D_ + 0.01
+w.set_placement_attr("start", 2.0); app.processEvents(); w.selected_id = None
+# Overlay перетягуванням на 10-секундне відео (хвіст Pause тут — усе відео): ставиться до самого кінця, останній обрізається
+prof.auto_mode = OVERLAY; prof.auto_replace = False; prof.default_duration = 3.0; prof.auto_interval = 7.0
 n2 = len(w.project.placements)
 dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
 ovs = list(w.project.placements[n2:]); print("overlay drop", [(x.start, x.duration, x.mode) for x in ovs])
-assert ovs and all(x.mode == OVERLAY and x.start + x.duration <= D_ + 1e-6 and x.duration == 3.0 for x in ovs)
+assert ovs and all(x.mode == OVERLAY and x.start + x.duration <= D_ + 1e-3 for x in ovs)
+assert [(x.start, round(x.duration, 1)) for x in ovs] == [(2.0, 3.0), (9.0, round(D_ - 9.0, 1))]
 w.project.placements = w.project.placements[:n2]; prof.auto_mode = PAUSE; prof.auto_replace = True; w.refresh_all()
-print("[OK] tail guard 15 s for Pause only; Overlay anywhere if it plays to the end")
+print("[OK] tail guard 15 s for Pause only; Overlay to the very end, cut by the end of video")
 # --- тривалість ≤ довжини плашки: автовиправлення, пресети, «Макс», повзунок, нова плашка = уся довжина
 BAN8 = os.path.join(TMP, "ban8.mp4")
 subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=320x180:r=30:d=8.1", BAN8], check=True)
 w.add_profiles_from_paths([BAN8]); app.processEvents()
 p8 = w.cur_profile(); print("new banner default duration", p8.default_duration)
 assert abs(p8.default_duration - 8.1) < 0.05, "нова відеоплашка: за замовчуванням уся її довжина"
-pl8 = Placement(profile_id=p8.id, start=2.0, duration=3.0, mode=OVERLAY)
+pl8 = Placement(profile_id=p8.id, start=1.0, duration=3.0, mode=OVERLAY)
 w.project.placements.append(pl8); w.selected_id = pl8.id; w.refresh_all(); app.processEvents()
 df = w.dur_field; mx = df.max_len; assert mx is not None and abs(mx - 8.1) < 0.05, mx
 _msgs = []; w.statusBar().messageChanged.connect(_msgs.append)   # фонові повідомлення (проксі, мініатюри) можуть перебити

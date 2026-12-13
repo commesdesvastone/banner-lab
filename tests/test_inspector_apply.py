@@ -43,7 +43,9 @@ w = MainWindow(); w.resize(1400, 900); w.show(); wait()
 w._settings["auto_banner"] = False      # автоплашка — tests/test_auto_banner.py
 w.add_profiles_from_paths([BAN]); wait()
 p = w.cur_profile()
-p.auto_smart_pause, p.auto_gap_min, p.auto_gap_max, p.default_duration, p.auto_start = False, 2.0, 2.0, 3.0, 2.0
+p.auto_smart_pause, p.auto_interval, p.default_duration, p.auto_start = False, 8.0, 3.0, 2.0
+from core.timing import set_pause_video_min
+set_pause_video_min(0)          # тут перевіряємо інше: потрібні щільні Pause (мінімум відео після Pause — у test_timing)
 w.set_video_queue([A, B]); wait()
 w.fill_profile_full(p); wait()
 pls = sorted(w.project.placements, key=lambda x: x.start)
@@ -63,14 +65,14 @@ assert w.lbl_param_info.text() == f"Налаштування для нових �
 assert not w.apply_card.isVisibleTo(w.insp_simple) and not w.b_center.isVisibleTo(w.insp_full), (w.apply_card.isVisibleTo(w.insp_simple), w.b_center.isVisibleTo(w.insp_full))
 assert w.g_newdef.isVisible() and not w.lbl_insp_empty.isVisible()
 _cp = w.cur_profile()
-assert abs(w.s_nd_start.value() - _cp.auto_start) < 1e-6 and abs(w.s_nd_gap_min.value() - _cp.auto_gap_min) < 1e-6
+assert abs(w.s_nd_start.value() - _cp.auto_start) < 1e-6 and abs(w.s_nd_interval.value() - _cp.auto_interval) < 1e-6
 _before = [q.to_dict() for q in w.project.placements]
-_old = (_cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max)
-w.s_nd_start.setValue(_cp.auto_start + 1); w.s_nd_gap_max.setValue(0.5); wait()
+_old = (_cp.auto_start, _cp.auto_interval)
+w.s_nd_start.setValue(_cp.auto_start + 1); w.s_nd_interval.setValue(12.5); wait()
 assert abs(_cp.auto_start - (_old[0] + 1)) < 1e-6
-assert _cp.auto_gap_max == 0.5 and _cp.auto_gap_min <= _cp.auto_gap_max      # межі паузи узгоджені
+assert _cp.auto_interval == 12.5 and w.lbl_nd_times.text().startswith("Появи: 3, 15.5")
 assert [q.to_dict() for q in w.project.placements] == _before                # наявні появи не змінились
-_cp.auto_start, _cp.auto_gap_min, _cp.auto_gap_max = _old; w.refresh_inspector()
+_cp.auto_start, _cp.auto_interval = _old; w.refresh_inspector()
 
 # одна поява: заголовок, підзаголовок, кнопки з кількостями
 w.select_placement(pls[1].id); wait()

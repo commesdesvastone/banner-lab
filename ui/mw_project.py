@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFileDialog
 from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
 from core.batch import fill_profile_on_video
-from core.timing import clamp_duration, overlaps, place_manual, place_pause_free, tail_guard
+from core.timing import clamp_duration, cut_by_end, overlaps, pause_video_min, place_manual, place_pause_free, tail_guard
 from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
 from core.applog import get_logger
@@ -227,7 +227,8 @@ class ProjectMixin:
         if not prof:
             return
         old_label = (prof.auto_mode, prof.default_duration)
-        if remember_use(prof, pl):
+        cut = bool(self.info) and cut_by_end(pl.start, pl.duration, pl.mode, self.info.duration)
+        if remember_use(prof, pl, cut):
             self.save_library_soon()
             if old_label != (prof.auto_mode, prof.default_duration) and hasattr(self, "profile_list"):
                 self.refresh_profiles()          # підпис картки: «Pause · 4 с»
@@ -287,7 +288,8 @@ class ProjectMixin:
         p = self.cur_profile()
         if not p or not self.info:
             show_notice(self, "Додавання плашки", "Завантажте відео та виберіть профіль плашки.", "info"); return
-        d = AutoFillDialog(self, p, self.info.duration, getattr(p, "auto_mode", self.mode_new))
+        d = AutoFillDialog(self, p, self.info.duration, getattr(p, "auto_mode", self.mode_new),
+                           busy=self._kept_pauses(p, self.orig_video))
         if not d.exec(): return
         self.library.save()
         if d.action == "full":
@@ -305,7 +307,7 @@ class ProjectMixin:
 
     def fill_profile_full(self, p) -> int:
         """«На всю довжину відео» з налаштуваннями діалогу «Додати на відео», збереженими в профілі
-        (режим, тривалість, перша поява, пауза між, розумна пауза ± с, заміна попередніх появ).
+        (режим, тривалість, перша поява, крок, розумна пауза ± с, заміна попередніх появ).
         Один код і для кнопки діалогу, і для перетягування / подвійного кліку по картці. Один крок Ctrl+Z.
         У пачці — на ВСІ відео черги, кожне за власною довжиною й паузами мовлення (core.batch.fill_profile_on_video).
         Повертає кількість доданих появ."""
@@ -320,14 +322,15 @@ class ProjectMixin:
             QApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
         try:
             computed = {path: self.compute_fill(p, path, self.info.duration if path == self.orig_video else None,
-                                                self._get_silence_points) for path in paths}
+                                                self._get_silence_points, self._kept_pauses(p, path)) for path in paths}
         finally:
             if batch:
                 QApplication.restoreOverrideCursor()
         new_map, added = self._merge_fill(p, computed)
         if not added:
-            self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими налаштуваннями "
-                                         f"(Pause — має закінчитися до останніх {tail_guard():g} с; Overlay має доіграти до кінця)", 6000)
+            self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими таймінгами "
+                                         f"(після Pause відео має йти щонайменше {pause_video_min():g} с — "
+                                         "і до Pause інших плашок)", 8000)
             return 0
         self._apply_fill(p, new_map, batch)
         if batch:
@@ -340,11 +343,11 @@ class ProjectMixin:
         return added
 
     @staticmethod
-    def compute_fill(p, path: str, duration: float | None, silence) -> list | None:
+    def compute_fill(p, path: str, duration: float | None, silence, busy=None) -> list | None:
         """Появи профілю p на одному відео (без Qt і без стану вікна — можна у фоновому потоці).
         None — не вдалося (файл не читається)."""
         try:
-            return fill_profile_on_video(p, path, duration, silence=silence)
+            return fill_profile_on_video(p, path, duration, silence=silence, busy=busy)
         except Exception:
             _log.warning("Не вдалося розставити плашку на %s", path, exc_info=True)
             return None
@@ -352,15 +355,22 @@ class ProjectMixin:
     def placements_of(self, path: str) -> list:
         return self.project.placements if path == self.orig_video else self._queue_placements.get(path, [])
 
+    def _kept_pauses(self, p, path: str) -> list:
+        """(start, duration) Pause, що лишаться на відео після автозаповнення профілем p (час джерела)."""
+        return [(x.start, x.duration) for x in self.placements_of(path)
+                if x.mode == PAUSE and not (p.auto_replace and x.profile_id == p.id)]
+
     def _merge_fill(self, p, computed: dict) -> tuple[dict, int]:
         """{відео: нові появи} → {відео: усі появи після додавання}, кількість доданих.
         Заміна попередніх появ профілю (auto_replace); нові Pause не накладаються на Pause, що лишаються."""
         new_map: dict = {}
         added = 0
-        skip = self.__dict__.setdefault("_queue_skip_reason", {})   # шлях -> чому плашку не поставлено (рядок черги)
+        skip = getattr(self, "_queue_skip_reason", None)     # шлях -> чому плашку не поставлено (рядок черги)
+        if skip is None:
+            skip = self._queue_skip_reason = {}
         for path, got in computed.items():
             if not got:
-                if got is not None:
+                if got is not None and not (p.auto_mode == PAUSE and self._kept_pauses(p, path)):
                     skip[path] = "закоротке для Pause" if p.auto_mode == PAUSE else "немає місця для Overlay"
                 continue
             skip.pop(path, None)
@@ -486,7 +496,7 @@ class ProjectMixin:
 
     def _place_manual(self, start: float, duration: float, mode: str, extra=()) -> tuple[float, float] | None:
         """Ручне додавання / вставка / дублювання (core.timing): Pause — має закінчитися до останніх tail_guard() с
-        відео й не накладатися на інші Pause (зсуваємо пізніше); Overlay — зсувається раніше, щоб доіграти до кінця
+        відео й не накладатися на інші Pause (зсуваємо пізніше); Overlay — обрізається кінцем
         відео. extra — ще (start, duration) Pause, які додаються разом (вставка кількох). Відмова — рядок стану."""
         if not self.info:
             return start, duration
@@ -496,10 +506,11 @@ class ProjectMixin:
             placed = place_manual(start, duration, mode, self.info.duration)
         if placed is None:
             self.statusBar().showMessage(self.placement_refusal(mode), 5000)
-        elif abs(placed[0] - start) > 0.005:
+        elif mode == PAUSE and abs(placed[0] - start) > 0.005:
             self.statusBar().showMessage(
-                f"Pause зсунуто на {placed[0]:.2f} с, щоб не накладалась на іншу Pause" if mode == PAUSE else
-                f"Overlay зсунуто на {placed[0]:.2f} с, щоб доіграв до кінця відео", 4000)
+                f"Pause зсунуто на {placed[0]:.2f} с, щоб не накладалась на іншу Pause", 4000)
+        elif mode != PAUSE and placed[1] < duration - 0.005:
+            self.statusBar().showMessage(f"Overlay обрізано кінцем відео: {placed[1]:g} с", 4000)
         return placed
 
     @staticmethod
@@ -507,7 +518,7 @@ class ProjectMixin:
         if mode == PAUSE:
             return (f"Плашку не додано: Pause має закінчитися до останніх {tail_guard():g} с відео "
                     "і не накладатися на іншу Pause")
-        return "Плашку не додано: Overlay довший за саме відео"
+        return "Плашку не додано: відео закоротке"
 
     def delete_placement(self, pid):
         self.push_undo()
