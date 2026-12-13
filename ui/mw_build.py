@@ -11,7 +11,7 @@ from .timeline import TimelineWidget
 from core.updater import APP_VERSION
 from .icons import ico_export, ico_update, ico_trash, ico_trim, ico_undo, ico_fullscreen, ico_chevron
 CTRL_DIM = 0.6                              # рядок керування, поки миша не над прев'ю
-LEFT_W, RAIL_W, RAIL_ICON = 190, 56, 40   # ліва колонка: повна / згорнута смужка, мініатюра плашки
+LEFT_W, RAIL_W, RAIL_ICON = 220, 56, 40   # ліва колонка: повна / згорнута смужка, мініатюра плашки
 from .common import autohide_scrollbar, spin, ProfileListWidget, QueueListWidget, VideoDropOverlay, ExportButton, QUEUE_ICON, GHOST
 
 LIB_ICON = (128, 72)       # мініатюра картки плашки в лівій колонці (≈16:9)
@@ -138,7 +138,7 @@ class BuildMixin:
         # --- 2. Основна зона ---
         body = QHBoxLayout(); body.setSpacing(16)
 
-        # Ліва колонка ~190 px: перемикач «Плашки | Відео · N», без рамок і заголовків
+        # Ліва колонка ~220 px: перемикач «Плашки | Відео · N», без рамок і заголовків
         self.left_card = QFrame(); self.left_card.setObjectName("side"); self.left_card.setFixedWidth(LEFT_W)
         lcl = QVBoxLayout(self.left_card); lcl.setContentsMargins(0, 0, 0, 0); lcl.setSpacing(0)
         self.left_panel = QWidget()
@@ -156,6 +156,12 @@ class BuildMixin:
         self.btn_left_collapse = QToolButton(); self.btn_left_collapse.setObjectName("rail_btn"); self.btn_left_collapse.setIcon(ico_chevron(True))
         self.btn_left_collapse.setIconSize(QSize(16, 16)); self.btn_left_collapse.setToolTip("Згорнути панель (Ctrl+B)"); self.btn_left_collapse.setAccessibleName("Згорнути колонку")
         self.btn_left_collapse.setFixedSize(24, 30); self.btn_left_collapse.clicked.connect(lambda: self.set_left_collapsed(True))
+        # кошик черги — поруч із «Відео · N»; видно лише на вкладці «Відео», коли відео кілька
+        self.btn_q_clear = QToolButton(); self.btn_q_clear.setObjectName("rail_btn"); self.btn_q_clear.setIcon(ico_trash("#ff6b8b"))
+        self.btn_q_clear.setIconSize(QSize(16, 16)); self.btn_q_clear.setFixedSize(28, 30)
+        self.btn_q_clear.setAccessibleName("Прибрати всі відео з черги")
+        self.btn_q_clear.clicked.connect(self.remove_all_from_queue); self.btn_q_clear.hide()
+        seg_row.addWidget(self.btn_q_clear)
         seg_row.addWidget(self.btn_left_collapse)
         lv.addLayout(seg_row)
         self.left_stack = QStackedWidget()
@@ -176,8 +182,8 @@ class BuildMixin:
             lambda it: None if self._is_add_tile(it) else self.add_placement_at(it.data(Qt.ItemDataRole.UserRole)))
         self.profile_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.profile_list.customContextMenuRequested.connect(self.on_profile_context_menu)
-        self.profile_list.setToolTip("Двічі клацніть або перетягніть на кадр — плашка на всю довжину відео "
-                                     "(і далі сама на нові відео) · ПКМ — дії")
+        self.profile_list.setToolTip("Двічі клацніть або перетягніть на кадр — плашка на всю довжину відео замість "
+                                     "наявних, у пачці — на всіх відео (і далі сама на нові відео) · ПКМ — дії")
         ppage = QWidget(); pv = QVBoxLayout(ppage); pv.setContentsMargins(0, 0, 0, 0); pv.setSpacing(8)
         self.btn_new_prof = QPushButton("+  Нова плашка"); self.btn_new_prof.setObjectName("dashed")
         self.btn_new_prof.setToolTip("Додати плашку (відео з зеленим фоном) — або перетягніть файл у список")
@@ -383,7 +389,7 @@ class BuildMixin:
             self.pause_badge.hide()
 
     def set_left_collapsed(self, on: bool, save: bool = True):
-        """Ліва колонка: повна (190 px, «Плашки | Відео») або вузька смужка мініатюр плашок (Ctrl+B)."""
+        """Ліва колонка: повна (220 px, «Плашки | Відео») або вузька смужка мініатюр плашок (Ctrl+B)."""
         self._left_collapsed = bool(on)
         self.left_panel.setVisible(not on)
         self.left_rail.setVisible(on)
@@ -425,6 +431,12 @@ class BuildMixin:
         """Ліва колонка: 0 — плашки, 1 — відео (черга)."""
         self.left_stack.setCurrentIndex(i)
         (self.btn_seg_videos if i else self.btn_seg_banners).setChecked(True)
+        self._sync_queue_clear_btn()
+
+    def _sync_queue_clear_btn(self):
+        n = len(self._video_queue)
+        self.btn_q_clear.setVisible(n > 1 and self.left_stack.currentIndex() == 1)
+        self.btn_q_clear.setToolTip(f"Прибрати всі відео з черги ({n}). Файли на диску не видаляються. Ctrl+Z — повернути")
 
     def set_controls_dim(self, dim: bool):
         """Рядок керування під кадром: ≈60 % непрозорості, поки миша не над прев'ю (на весь екран — завжди видно)."""

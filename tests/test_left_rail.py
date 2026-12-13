@@ -28,6 +28,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 app = QApplication([])
 from ui.main_window import MainWindow
+from ui.mw_build import LEFT_W
 from core.store import load_ui_state
 w = MainWindow(); w.resize(1300, 850); w.show(); app.processEvents()
 w._settings["auto_banner"] = False
@@ -55,6 +56,6 @@ w.btn_rail_videos.click(); app.processEvents()
 assert not w._left_collapsed and w.left_stack.currentIndex() == 1, "значок відео розгортає список відео"
 ctrl_b.activated.emit(); app.processEvents()
 w.btn_left_expand.click(); app.processEvents()
-assert not w._left_collapsed and w.left_card.width() == 190 and load_ui_state().get("left_collapsed") is False
+assert not w._left_collapsed and w.left_card.width() == LEFT_W and load_ui_state().get("left_collapsed") is False
 print("[OK] left column collapses to a 56 px rail (Ctrl+B): thumbnails select, +, video badge, state remembered")
 os._exit(0)

@@ -219,7 +219,7 @@ before = len(w.project.placements)
 w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
 assert len(w.project.placements) == before, "replace: не дублює"
 prof.auto_replace = False
-w.view.dropEvent(QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+w.fill_profile_full(prof)                    # діалог; перетягування замінює завжди (test_batch_fixes)
 assert len(w.project.placements) == before, "без replace: нові Pause не накладаються на наявні Pause"
 assert "немає місця" in w.statusBar().currentMessage()
 prof.auto_replace = True
@@ -283,13 +283,13 @@ assert pl.start < D_ and pl.start + pl.duration <= D_ + 0.01
 w.set_placement_attr("start", 2.0); app.processEvents(); w.selected_id = None
 # Overlay перетягуванням на 10-секундне відео (хвіст Pause тут — усе відео): ставиться до самого кінця, останній обрізається
 prof.auto_mode = OVERLAY; prof.auto_replace = False; prof.default_duration = 3.0; prof.auto_interval = 7.0
-n2 = len(w.project.placements)
+kept2 = list(w.project.placements)          # перетягування їх замінює — повертаємо після перевірки
 dr = QDropEvent(view_pt(0.5, 0.5), Qt.DropAction.CopyAction, bmd(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
 w.view.dropEvent(dr); app.processEvents()
-ovs = list(w.project.placements[n2:]); print("overlay drop", [(x.start, x.duration, x.mode) for x in ovs])
+ovs = list(w.project.placements); print("overlay drop", [(x.start, x.duration, x.mode) for x in ovs])
 assert ovs and all(x.mode == OVERLAY and x.start + x.duration <= D_ + 1e-3 for x in ovs)
 assert [(x.start, round(x.duration, 1)) for x in ovs] == [(2.0, 3.0), (9.0, round(D_ - 9.0, 1))]
-w.project.placements = w.project.placements[:n2]; prof.auto_mode = PAUSE; prof.auto_replace = True; w.refresh_all()
+w.project.placements = kept2; prof.auto_mode = PAUSE; prof.auto_replace = True; w.refresh_all()
 print("[OK] tail guard 15 s for Pause only; Overlay to the very end, cut by the end of video")
 # --- тривалість ≤ довжини плашки: автовиправлення, пресети, «Макс», повзунок, нова плашка = уся довжина
 BAN8 = os.path.join(TMP, "ban8.mp4")

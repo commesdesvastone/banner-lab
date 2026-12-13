@@ -166,6 +166,92 @@ w.open_single_video(S); wait(); w.fill_profile_full(p); k = len(w.project.placem
 w.clear_video(); wait(); assert w.orig_video == "" and w.queue_list.count() == 0
 w.undo(); wait(); assert w.orig_video == S and len(w.project.placements) == k
 print("[OK] remove video from queue: ×, Delete, current/last video, export count, undo/redo")
+
+# --- перетягування іншої плашки: замінює попередню на ВСІХ відео пачки, без вікон, один Ctrl+Z
+from PySide6.QtCore import QMimeData, QPointF
+from PySide6.QtGui import QDropEvent
+from core.models import OVERLAY
+import ui.mw_project as mp
+BAN2 = os.path.join(TMP, "ban2.mp4")
+subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=160x90:d=4", BAN2], check=True)
+w.add_profiles_from_paths([BAN2]); wait()
+p2 = w.cur_profile(); assert p2.id != p.id
+p2.auto_mode, p2.auto_smart_pause, p2.auto_interval, p2.default_duration = OVERLAY, False, 12.0, 4.0
+p2.auto_replace = False                                          # налаштування діалогу на перетягування не впливає
+
+
+def forbidden(*a, **k):
+    raise AssertionError("перетягування не має відкривати вікон")
+
+
+mp.ask_confirm = mp.show_notice = mp.AutoFillDialog = forbidden
+_mds = []                                                        # QMimeData живе, поки живе подія
+
+
+def drop(pid):
+    md = QMimeData(); md.setData("application/x-bannerlab-profile", pid.encode()); _mds.append(md)
+    w.on_view_drop(QDropEvent(QPointF(20, 20), _Qt.DropAction.CopyAction, md, _Qt.MouseButton.LeftButton,
+                              _Qt.KeyboardModifier.NoModifier)); wait()
+
+
+def kinds(path):
+    return {(x.profile_id, x.mode) for x in pls_of(path)}
+
+
+w.set_video_queue([A, B, C]); wait()
+drop(p.id)
+assert all(kinds(v) == {(p.id, PAUSE)} for v in (A, B, C)), [kinds(v) for v in (A, B, C)]
+first = {v: [x.start for x in pls_of(v)] for v in (A, B, C)}
+w.start_pause(w.project.placements[0]); assert w.pause_ctx         # прев'ю саме стоїть на паузі старої плашки
+u0 = len(w._undo_stack)
+msgs = []; w.statusBar().messageChanged.connect(msgs.append)      # фонові повідомлення (проксі) можуть перебити
+drop(p2.id)
+assert all(kinds(v) == {(p2.id, OVERLAY)} for v in (A, B, C)), [kinds(v) for v in (A, B, C)]
+assert w.pause_ctx is None and not w.pause_timer.isActive(), "пауза видаленої плашки не має висіти"
+assert len(w._undo_stack) == u0 + 1, "один крок Ctrl+Z"
+assert any("замінено" in m for m in msgs), msgs
+w.main_player.pause()
+w.undo(); wait()
+assert all(kinds(v) == {(p.id, PAUSE)} and [x.start for x in pls_of(v)] == first[v] for v in (A, B, C))
+w.redo(); wait(); assert all(kinds(v) == {(p2.id, OVERLAY)} for v in (A, B, C))
+# діалог «Додати на відео» без заміни — як і раніше, додає до наявних
+p.auto_replace = True; w.fill_profile_full(p); wait()
+assert kinds(C) == {(p.id, PAUSE), (p2.id, OVERLAY)}
+# одне відео — так само замінює
+w.open_single_video(S); wait(); drop(p.id); drop(p2.id)
+assert kinds(S) == {(p2.id, OVERLAY)}
+# пауза в прев'ю стоїть (не грає) — після заміни відео не запускається саме
+w.start_pause(w.project.placements[0], 1.0, run=False); drop(p.id)
+assert w.pause_ctx is None and w.main_player.playbackState() != w.main_player.PlaybackState.PlayingState
+# автоплашка ще рахується у фоні, а користувач уже перетягнув іншу — запізнілий результат відкидається
+w._settings["auto_banner"] = True; w._ui_state["last_applied_profile_id"] = p.id
+w.set_video_queue([A, B, C]); assert w._auto_banner_busy
+drop(p2.id); assert not w._auto_banner_busy; w._queue_placements[C] = []
+wait(150); assert pls_of(C) == [] and kinds(A) == kinds(B) == {(p2.id, OVERLAY)}
+w._settings["auto_banner"] = False; w.open_single_video(S); wait()
+print("[OK] drop replaces every banner on all batch videos, no dialogs, one undo")
+
+# --- прибрати всі відео з черги однією дією
+assert w.btn_q_clear.isHidden(), "одне відео — кнопка не потрібна"
+w.set_video_queue([A, B, C]); wait(); drop(p.id); w.step_queue(1); wait()
+w.show_left_page(0); assert w.btn_q_clear.isHidden(), "на вкладці «Плашки» кошика черги немає"
+w.show_left_page(1); assert not w.btn_q_clear.isHidden()
+for _ in range(2):                                               # undo → redo → undo теж працює
+    if _ == 0:
+        w.btn_q_clear.click()
+    else:
+        w.redo()
+    wait()
+    assert w._video_queue == [] and w.orig_video == "" and w.info is None and w.project.placements == []
+    assert w.queue_list.count() == 0 and w.btn_q_clear.isHidden() and not w._queue_placements
+    assert not w.act_clear_all.isVisible()
+    w.undo(); wait()
+    assert w._video_queue == [A, B, C] and w.orig_video == B and w._queue_idx == 1
+    assert all([x.start for x in pls_of(v)] == first[v] for v in (A, B, C))
+w.remove_all_from_queue(); wait(); w.set_video_queue([C, A]); wait()
+assert w._video_queue == [C, A] and w.orig_video == C and w.project.placements == [], "нова пачка — з чистого аркуша"
+w.open_single_video(S); wait()
+print("[OK] remove all videos from queue, undo/redo, fresh batch afterwards")
 assert w.btn_clear_v.accessibleName() == "Закрити відео" and "черги" in w.btn_clear_v.toolTip()
 assert w.act_clear_cur.text() == "Видалити на цьому відео"
 print("[OK] clear labels: «Закрити відео», «Видалити всі плашки на відео»")

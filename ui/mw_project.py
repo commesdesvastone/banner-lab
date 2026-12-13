@@ -83,8 +83,7 @@ class ProjectMixin:
                 self._histories[cur] = (self._undo_stack, self._redo_stack)
             self.load_video(cur, placements=qmap.get(cur, []))
         elif not cur and self.orig_video:
-            self._switch_history(self.orig_video, "")
-            self._close_current_video()
+            self._close_current_video()            # історія лишається поточною: Ctrl+Z знову поверне відео
         else:
             self.project.placements = copy.deepcopy(qmap.get(cur, []))
         self._queue_idx = self._video_queue.index(cur) if cur in self._video_queue else -1
@@ -305,11 +304,13 @@ class ProjectMixin:
             self.project.placements.append(pl); self.selected_id = pl.id
             self.mark_dirty(); self.refresh_all()
 
-    def fill_profile_full(self, p) -> int:
+    def fill_profile_full(self, p, replace_all: bool = False) -> int:
         """«На всю довжину відео» з налаштуваннями діалогу «Додати на відео», збереженими в профілі
         (режим, тривалість, перша поява, крок, розумна пауза ± с, заміна попередніх появ).
         Один код і для кнопки діалогу, і для перетягування / подвійного кліку по картці. Один крок Ctrl+Z.
         У пачці — на ВСІ відео черги, кожне за власною довжиною й паузами мовлення (core.batch.fill_profile_on_video).
+        replace_all (перетягування, подвійний клік) — нова плашка стає ЗАМІСТЬ усіх плашок відео, а не лише
+        попередніх появ цього профілю. Відео, де нова не вміщується, лишається зі своїми плашками.
         Повертає кількість доданих появ."""
         if not self.info:
             return 0
@@ -322,24 +323,30 @@ class ProjectMixin:
             QApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
         try:
             computed = {path: self.compute_fill(p, path, self.info.duration if path == self.orig_video else None,
-                                                self._get_silence_points, self._kept_pauses(p, path)) for path in paths}
+                                                self._get_silence_points,
+                                                self._kept_pauses(p, path, replace_all)) for path in paths}
         finally:
             if batch:
                 QApplication.restoreOverrideCursor()
-        new_map, added = self._merge_fill(p, computed)
+        new_map, added = self._merge_fill(p, computed, replace_all)
         if not added:
             self.statusBar().showMessage(f"Плашку «{p.name}» не додано: на відео немає місця з такими таймінгами "
                                          f"(після Pause відео має йти щонайменше {pause_video_min():g} с — "
                                          "і до Pause інших плашок)", 8000)
             return 0
+        undo = ". Попередні плашки замінено, Ctrl+Z — повернути" \
+            if replace_all and any(self.placements_of(path) for path in new_map) else ""
+        if replace_all and getattr(self, "_auto_banner_busy", False):
+            # автоплашка ще рахується у фоні: вибрано іншу — стара вже не має з'явитись
+            self._auto_token += 1; self._auto_banner_busy = False
         self._apply_fill(p, new_map, batch)
         if batch:
             skipped = len(paths) - len(new_map)
             self.statusBar().showMessage(
                 f"Додано {added} появ «{p.name}» на {len(new_map)} відео — кожне за своєю довжиною"
-                + (f"; на {skipped} відео немає місця" if skipped else ""), 6000)
+                + (f"; на {skipped} відео немає місця" if skipped else "") + undo, 6000)
         else:
-            self.statusBar().showMessage(f"Додано {added} появ «{p.name}» на всю довжину відео", 4000)
+            self.statusBar().showMessage(f"Додано {added} появ «{p.name}» на всю довжину відео" + undo, 4000)
         return added
 
     @staticmethod
@@ -355,14 +362,17 @@ class ProjectMixin:
     def placements_of(self, path: str) -> list:
         return self.project.placements if path == self.orig_video else self._queue_placements.get(path, [])
 
-    def _kept_pauses(self, p, path: str) -> list:
+    def _kept_pauses(self, p, path: str, replace_all: bool = False) -> list:
         """(start, duration) Pause, що лишаться на відео після автозаповнення профілем p (час джерела)."""
+        if replace_all:
+            return []
         return [(x.start, x.duration) for x in self.placements_of(path)
                 if x.mode == PAUSE and not (p.auto_replace and x.profile_id == p.id)]
 
-    def _merge_fill(self, p, computed: dict) -> tuple[dict, int]:
+    def _merge_fill(self, p, computed: dict, replace_all: bool = False) -> tuple[dict, int]:
         """{відео: нові появи} → {відео: усі появи після додавання}, кількість доданих.
-        Заміна попередніх появ профілю (auto_replace); нові Pause не накладаються на Pause, що лишаються."""
+        Заміна попередніх появ профілю (auto_replace) або всіх плашок (replace_all); нові Pause не накладаються
+        на Pause, що лишаються."""
         new_map: dict = {}
         added = 0
         skip = getattr(self, "_queue_skip_reason", None)     # шлях -> чому плашку не поставлено (рядок черги)
@@ -370,12 +380,14 @@ class ProjectMixin:
             skip = self._queue_skip_reason = {}
         for path, got in computed.items():
             if not got:
-                if got is not None and not (p.auto_mode == PAUSE and self._kept_pauses(p, path)):
+                if got is not None and not (p.auto_mode == PAUSE and self._kept_pauses(p, path, replace_all)):
                     skip[path] = "закоротке для Pause" if p.auto_mode == PAUSE else "немає місця для Overlay"
                 continue
             skip.pop(path, None)
             base = self.placements_of(path)
-            if p.auto_replace:
+            if replace_all:
+                base = []
+            elif p.auto_replace:
                 base = [x for x in base if x.profile_id != p.id]
             kept = [(x.start, x.duration) for x in base if x.mode == PAUSE]
             pls = [x for x in got if x.mode != PAUSE or not overlaps(x.start, x.duration, kept)]
@@ -396,6 +408,12 @@ class ProjectMixin:
             self._queue_cleared.discard(path)
         self._ui_state["last_applied_profile_id"] = p.id
         self.selected_id = None
+        if self.pause_ctx and self.placement_by_id(self.pause_ctx.id) is None:
+            # замінили плашку, на паузі якої стоїть прев'ю: відео йде далі (або далі стоїть, якщо стояло)
+            if self._pause_running:
+                self.pause_timer.stop(); self.end_pause()
+            else:
+                self.stop_pause()
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
     # --- автоплашка: остання використана плашка сама стає на нові відео (Налаштування → Плашки) ---
@@ -481,14 +499,15 @@ class ProjectMixin:
 
     def add_placement_at(self, profile_id: str) -> bool:
         """Перетягування картки з бібліотеки на прев'ю (ЛКМ) або подвійний клік по картці: те саме, що
-        «Додати на відео» → «На всю довжину відео» з налаштуваннями діалогу цього профілю, але без діалогу.
+        «Додати на відео» → «На всю довжину відео» з налаштуваннями діалогу цього профілю, але без діалогу
+        і ЗАМІСТЬ плашок, що вже стоять (у пачці — на всіх відео). Кілька різних плашок разом — через діалог.
         Позиція й розмір — з останнього використання профілю."""
         p = self.profile_of(profile_id)
         if not p or not self.info:
             return False
         if self.current_profile_id != p.id:
             self.current_profile_id = p.id; self.refresh_profiles()
-        return self.fill_profile_full(p) > 0
+        return self.fill_profile_full(p, replace_all=True) > 0
 
     def _pause_spans(self, exclude=()) -> list:
         """(start, duration) усіх Pause поточного відео, крім exclude (id)."""

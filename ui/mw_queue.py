@@ -48,7 +48,10 @@ class QueueMixin:
             cx, cy, sc = self.remembered_geometry(prof)      # плашка стане туди, де була востаннє
             W, H = self.video_size(); fw, fh = self.banner_box_frac(prof, sc)
             box = self.view.mapFromScene(QRectF((cx - fw / 2) * W, (cy - fh / 2) * H, fw * W, fh * H)).boundingRect()
-            self.drop_overlay.start_banner(QRectF(box), f"Відпустіть — «{prof.name}» на всю довжину відео")
+            paths = self._video_queue if len(self._video_queue) > 1 else [self.orig_video]
+            where = f" · {len(paths)} відео" if len(paths) > 1 else ""
+            has = any(self.placements_of(v) for v in paths)
+            self.drop_overlay.start_banner(QRectF(box), (f"Замінити на «{prof.name}»" if has else f"Додати «{prof.name}»") + where)
             e.setDropAction(Qt.DropAction.CopyAction); e.accept()
             return
         self.dragEnterEvent(e)
@@ -126,6 +129,9 @@ class QueueMixin:
         m.addAction("Відкрити це відео", lambda: self.step_queue(row - self._queue_idx)).setEnabled(
             len(self._video_queue) > 1 and row != self._queue_idx)
         m.addAction("Прибрати з черги  (Delete)", lambda: self.remove_from_queue(row))
+        if len(self._video_queue) > 1:
+            m.addSeparator()
+            m.addAction(f"Прибрати всі відео з черги ({len(self._video_queue)})", self.remove_all_from_queue)
         m.exec(self.queue_list.viewport().mapToGlobal(pos))
 
     def remove_from_queue(self, row: int):
@@ -156,6 +162,20 @@ class QueueMixin:
                 self._refresh_queue_ui()
             self.mark_dirty()
         self.statusBar().showMessage(f"«{os.path.basename(path)}» прибрано з черги. Ctrl+Z — повернути", 4000)
+
+    def remove_all_from_queue(self):
+        """Прибрати всі відео пачки одразу (кошик біля «Відео · N», меню черги) — порожній стан, як на старті.
+        Без підтвердження: файли на диску не чіпаються, один Ctrl+Z повертає всю чергу з плашками."""
+        if len(self._video_queue) < 2:
+            self.remove_from_queue(0); return
+        n = len(self._video_queue)
+        self.stop_pause()
+        self.push_undo(batch=True, queue=True)
+        self._video_queue = []; self._queue_idx = -1
+        self._queue_placements.clear(); self._queue_cleared.clear()
+        self._close_current_video()
+        self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
+        self.statusBar().showMessage(f"З черги прибрано всі відео ({n}). Ctrl+Z — повернути", 5000)
 
     def clear_queue(self):
         self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
@@ -205,6 +225,7 @@ class QueueMixin:
         if items:
             self.queue_list.setCurrentRow(cur)
         self.queue_list.blockSignals(False)
+        self._sync_queue_clear_btn()
         self.act_clear_all.setVisible(has_q)
         self.act_clear_all.setText(f"Видалити на всіх відео ({n})")
         self.btn_q_prev.setEnabled(has_q and self._queue_idx > 0)
