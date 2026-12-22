@@ -6,7 +6,7 @@ Desktop-програма для Windows (PySide6 + FFmpeg): вставляє в�
 
 ## Команди
 - Запуск: `.venv\Scripts\python.exe main.py` (або `python main.py` в активному venv)
-- Усі тести (запускати після КОЖНОЇ зміни): `python tests/run_all.py` (швидко, без довгих: `--quick`)
+- Усі тести (запускати після КОЖНОЇ зміни): `python tests/run_all.py` (швидко, без довгих: `--quick`; файли йдуть паралельно, `--jobs N`)
 - Еталони експорту: `python tests/test_export_regress.py`; оновити лише свідомо: `--update` (+ рядок у CHANGELOG)
 - Лінт і типи: `ruff check .` і `mypy` (налаштування в `pyproject.toml`; залежності — `requirements-dev.txt`)
 - Швидкість прев'ю на довгому відео: `python tools/bench_preview.py --minutes 30`
@@ -22,7 +22,7 @@ Desktop-програма для Windows (PySide6 + FFmpeg): вставляє в�
 ## Архітектура
 - `core/` — БЕЗ Qt. Моделі (`models.py`), бібліотека (`store.py`), автошаблони (`pattern.py`),
   експорт (`exporter.py`: `build_plan`, `export_one` = HW decode + відкат), час плашок для прев'ю й експорту (`timing.py`), пачка (`batch.py`),
-  обрізка полів плашки (`bbox.py`), кадри для прев'ю (`keycache.py`, дисковий кеш), журнал (`applog.py`), ключ (`chroma.py`), оновлення (`updater.py`), перевірка перед експортом (`checks.py`), автозбереження (`autosave.py`), налаштування програми (`settings.py`, settings.json).
+  обрізка полів плашки (`bbox.py`), кадри для прев'ю (`keycache.py`, дисковий кеш), дисковий кеш пауз мовлення і меж плашки (`mediacache.py`), журнал (`applog.py`), ключ (`chroma.py`), оновлення (`updater.py`), перевірка перед експортом (`checks.py`), автозбереження (`autosave.py`), налаштування програми (`settings.py`, settings.json).
 - `ui/` — PySide6. `main_window.py` (складання вікна) + міксини `mw_build/library/queue/project/playback/inspector/actions.py`,
   `export_dialog.py`, `start_panel.py`, `theme.py` (токени і QSS), `common.py`,
   `preview.py` (сцена, шари плашок, `ClipCache`), `timeline.py`, `editor_api.py` (`EditorContext` + `EditorBus`: єдиний зв'язок прев'ю/таймлайна з вікном),

@@ -1,12 +1,20 @@
-"""Запустити всі тести по черзі (як у CLAUDE.md і в CI). Код повернення 1, якщо хоч один впав.
+"""Запустити всі тести (як у CLAUDE.md і в CI). Код повернення 1, якщо хоч один впав.
 
-    python tests/run_all.py            # усі
+    python tests/run_all.py            # усі, кілька файлів одночасно (на CI — по черзі)
     python tests/run_all.py --quick    # без довгих (pipeline, export_regress)
+    python tests/run_all.py --jobs 1   # по черзі
+
+Кожен файл — окремий процес зі своєю тимчасовою папкою APPDATA: тести не заважають один одному
+й не чіпають бібліотеку та налаштування користувача.
 """
+import argparse
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,6 +22,7 @@ ORDER = ["test_static", "test_imports", "test_architecture", "test_ui_construct"
          "test_applog", "test_keycache_disk", "test_export", "test_timing", "test_all", "test_updater_digest",
          "test_key_preview", "test_pipeline", "test_export_regress"]
 SLOW = {"test_key_preview", "test_pipeline", "test_export_regress"}
+LONG = SLOW | {"test_auto_banner", "test_batch_fixes", "test_all", "test_core_robust"}
 TEST_TIMEOUT_S = 300
 
 
@@ -24,29 +33,44 @@ def main() -> int:
             stream.reconfigure(errors="replace")  # type: ignore[union-attr]
         except (AttributeError, ValueError):
             pass
-    quick = "--quick" in sys.argv
-    names = [n for n in ORDER if (ROOT / "tests" / f"{n}.py").exists() and not (quick and n in SLOW)]
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--quick", action="store_true")
+    on_ci = bool(os.environ.get("GITHUB_ACTIONS"))
+    ap.add_argument("--jobs", type=int, default=1 if on_ci else max(1, min(4, (os.cpu_count() or 2) // 2)))
+    args = ap.parse_args()
+    names = [n for n in ORDER if (ROOT / "tests" / f"{n}.py").exists() and not (args.quick and n in SLOW)]
     extra = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py") if p.stem not in ORDER)
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # паралельно — довгі першими, щоб наприкінці не чекати на один файл
+    todo = names + extra if args.jobs <= 1 else sorted(names + extra, key=lambda n: n not in LONG)
     failed = []
-    for n in names + extra:
-        t0 = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        for fu in as_completed([ex.submit(_run_isolated, n) for n in todo]):
+            n, r, dt = fu.result()
+            ok = r.returncode == 0
+            print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)
+            if not ok:
+                failed.append(n)
+                print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
+                _annotate(n, r)
+    print(f"\n{len(todo) - len(failed)} пройшло, {len(failed)} впало" + (f": {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+def _run_isolated(n: str) -> tuple[str, subprocess.CompletedProcess, float]:
+    appdata = tempfile.mkdtemp(prefix="bl_test_appdata_")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", APPDATA=appdata)
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    t0 = time.perf_counter()
+    try:
         r = _run(n, env)
         if r.returncode == HUNG and os.environ.get("GITHUB_ACTIONS"):
             # Qt Multimedia на безекранних машинах CI зрідка зависає (так було й до 1.9) — ще одна спроба;
             # стек зависання вже надруковано в анотації першої спроби
             _annotate(n + " (завис, повтор)", r)
             r = _run(n, env)
-        dt = time.perf_counter() - t0
-        ok = r.returncode == 0
-        print(f"{'OK  ' if ok else 'FAIL'} {n:<24} {dt:6.1f} s", flush=True)
-        if not ok:
-            failed.append(n)
-            print("\n".join((r.stdout + r.stderr).strip().splitlines()[-30:]), flush=True)
-            _annotate(n, r)
-    print(f"\n{len(names + extra) - len(failed)} пройшло, {len(failed)} впало" + (f": {', '.join(failed)}" if failed else ""))
-    return 1 if failed else 0
+        return n, r, time.perf_counter() - t0
+    finally:
+        shutil.rmtree(appdata, ignore_errors=True)
 
 
 HUNG = 99
