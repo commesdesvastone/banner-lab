@@ -35,12 +35,13 @@ class PlaybackMixin:
         """Відкрити відео в редакторі. placements — плашки цього відео (None — лишити поточні: так відкриваються
         проєкт і автозбереження, де плашки вже в self.project). Під час переходу на ІНШЕ відео (окреме відео,
         пачка, черга) викликач передає плашки саме цього відео або [] — щоб на таймлайні не лишались плашки
-        попереднього ролика."""
+        попереднього ролика. Повертає False, якщо файл не відкрився (стан редактора не змінено)."""
+        self._analyze_first([path], False)                   # ffprobe — у фоні: вікно не зависає
         try: info = probe(path)
         except Exception as e:
-            show_notice(self, "Помилка відео", str(e), "error"); return
+            show_notice(self, "Помилка відео", f"{os.path.basename(path)}\n{e}", "error"); return False
         if not info.has_video:
-            show_notice(self, "Відео", "У файлі немає відеодоріжки.", "warn"); return
+            show_notice(self, "Відео", "У файлі немає відеодоріжки.", "warn"); return False
         self.stop_pause(); self.info = info; self.project.video_path = path
         if placements is not None:
             self.project.placements = copy.deepcopy(placements); self.selected_id = None
@@ -58,7 +59,9 @@ class PlaybackMixin:
         self.done_pauses.clear()
         if self.tl_wrap.isVisible():
             QTimer.singleShot(0, lambda: self.timeline.fit(max(300, self.tl_scroll.viewport().width())))
+        self._warm_media([path])
         self.mark_dirty(); self.refresh_all()
+        return True
 
     def clear_video(self):
         """Кнопка «Закрити відео»: прибрати відкрите відео з редактора (у пачці — з черги, відкриється наступне).
@@ -90,6 +93,12 @@ class PlaybackMixin:
             else: self.proxies.request(path, "main", self.info.has_audio)
         self._pending = (int(pos_ms), resume)
         self.main_player.setSource(QUrl.fromLocalFile(use))
+
+    def _on_proxy_status(self, text: str):
+        """Фонова робота не перебиває й не стирає повідомлень про дії користувача («Видалено… Ctrl+Z — відновити»)."""
+        cur = self.statusBar().currentMessage()
+        if not cur or cur.startswith("⚡"):
+            self.statusBar().showMessage(text)
 
     def on_proxy_ready(self, src, kind, dst):
         self._sig = None
@@ -196,7 +205,20 @@ class PlaybackMixin:
             self.start_pause(pauses[idx], off, run=was_playing)
         elif was_playing and self.main_player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
             self.main_player.play()
+        self._tick_pos = src
         self.update_layers(src, False); self.timeline.set_playhead(T); self.update_time_label(T)
+
+    def nav_key(self, e):
+        """← / → — кадр назад / вперед, з Shift — секунда, Home / End — початок / кінець (час готового ролика)."""
+        K, step = Qt.Key, 1.0 / max(1.0, (self.info.fps if self.info else 0) or 30.0)
+        if e.modifiers() & Qt.KeyboardModifier.ShiftModifier: step = 1.0
+        now = self.cur_out_time() if self.info else 0.0
+        target = {K.Key_Left: now - step, K.Key_Right: now + step,
+                  K.Key_Home: 0.0, K.Key_End: self.out_duration()}.get(e.key())
+        if target is None or not self.info or e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            e.ignore(); return
+        self.stop_pause(); self.main_player.pause(); self.btn_play.setIcon(self._ico_play)
+        self.seek(target); e.accept()
 
     def update_time_label(self, t):
         txt = fmt_time(t)
@@ -224,8 +246,12 @@ class PlaybackMixin:
             for p in sorted(self.playable_pauses(), key=lambda p: p.start):
                 if p.id in self.done_pauses: continue
                 if pos >= p.start:
-                    if pos - p.start < 0.4: self.start_pause(p); pos = p.start; break
+                    # щойно пройшли (навіть якщо комп'ютер «задумався» довше за 0,4 с) — Pause не пропускаємо
+                    prev = getattr(self, "_tick_pos", pos)
+                    if pos - p.start < 0.4 or (prev <= p.start and pos - prev < 3.0):
+                        self.start_pause(p); pos = p.start; break
                     self.done_pauses.add(p.id)
+        self._tick_pos = pos
         busy = playing or (self.pause_ctx is not None and self._pause_running)
         sig = (round(pos * 25), self.selected_id, self.current_profile_id, len(self.project.placements), busy)
         if busy or sig != self._sig:

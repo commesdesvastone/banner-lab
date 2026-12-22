@@ -57,6 +57,8 @@ class InspectorMixin:
                 "і не накладатися на іншу Pause", 6000)
             QTimer.singleShot(0, self.refresh_inspector)
             return
+        if any(getattr(q, name) != value for q in [p, *group]):
+            self.edit_undo(name)
         if name == "start" and group:                     # кілька вибраних: зсуваємо всі на ту саму різницю
             delta = value - p.start
             for q in group:
@@ -114,7 +116,10 @@ class InspectorMixin:
             p = self.cur_profile()
             if p: setattr(p, name, value); self.save_library_soon()
         else:
-            for q in self.selected_placements() or [self.placement_by_id(self.selected_id)]:
+            pls = self.selected_placements() or [self.placement_by_id(self.selected_id)]
+            if any(getattr(q, name) != value for q in pls):
+                self.edit_undo(name)
+            for q in pls:
                 setattr(q, name, value)
         if name in ("bg_dim", "bg_dim_fade"):
             self._dim_preview_active = True
@@ -189,8 +194,10 @@ class InspectorMixin:
 
     def on_item_move_finished(self, pid):
         tgt = self._move_target(pid)
-        if isinstance(tgt, BannerProfile): self.library.save()
-        self.mark_dirty()
+        if isinstance(tgt, BannerProfile):
+            self.library.save(); self._gesture = None; self.mark_dirty()
+        else:
+            self.finish_gesture()
 
     def on_item_scaled(self, pid, scale):
         group = self._group_for(pid)

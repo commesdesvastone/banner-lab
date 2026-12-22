@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtWidgets import (QListWidgetItem, QFileDialog)
 
+from core import bgpool
+from core.probe import find_speech_pauses, probe
 from .common import VIDEO_EXTS, VIDEO_FILTER, BANNER_MIME, QUEUE_ICON
 
 
@@ -97,21 +99,41 @@ class QueueMixin:
         if not files: return
         self.set_video_queue(files)
 
+    def _warm_media(self, paths):
+        """Наперед, у фоні: відомості й паузи мовлення — тоді автозаповнення й експорт не чекають на FFmpeg."""
+        for path in paths:
+            def run(p=path):
+                if p == self.orig_video or p in self._video_queue:     # відео вже прибрали — не витрачаємо час
+                    probe(p); find_speech_pauses(p)
+            bgpool.shared().submit(run, bgpool.WARM)
+
+    def _open_first(self, order) -> bool:
+        """Відкрити перше з відео черги (номери `order`), яке читається: файл може бути пошкоджений."""
+        for i in order:
+            path = self._video_queue[i]
+            self._queue_idx = i
+            if self.load_video(path, placements=self._queue_placements.get(path, [])) is not False:
+                return True
+        return False
+
     def set_video_queue(self, files: list[str]):
+        self._analyze_first(files[:1], False)                # до зміни стану: поки читаємо, вікно живе
         self._video_queue = list(files)
         self._queue_placements.clear(); self._queue_cleared.clear(); self._histories.clear()
         self._queue_idx = 0 if files else -1
         self._refresh_queue_ui()
         if files:
-            self.load_video(files[0], placements=[])
+            self._open_first(range(len(files)))
             self.auto_apply_banner(list(files))
-            self.proxies.prefetch(files[1:])          # важкі відео черги — легка копія для прев'ю заздалегідь
+            self._warm_media(files)
+            self.proxies.prefetch([f for f in files if f != self.orig_video])          # важкі відео черги — легка копія для прев'ю заздалегідь
 
     def open_single_video(self, path: str):
         """Одне відео (кнопка «Відео» або перетягування одного файлу): черга скидається, плашки — з чистого
         аркуша (раніше лишались плашки попереднього відео й опинялись за межами нового ролика)."""
         if path == self.orig_video and not self._video_queue:
             return
+        self._analyze_first([path], False)
         self._video_queue = []; self._queue_idx = -1
         self._queue_placements.clear(); self._queue_cleared.clear()
         self.load_video(path, placements=[])
@@ -155,8 +177,10 @@ class QueueMixin:
             self._video_queue = rest
             if path == self.orig_video:
                 ni = min(row, len(rest) - 1)
-                self._queue_idx = ni
-                self.load_video(rest[ni], placements=self._queue_placements.get(rest[ni], []))
+                if not self._open_first([*range(ni, len(rest)), *range(ni - 1, -1, -1)]):
+                    self._video_queue = []; self._queue_idx = -1     # жодне з решти не читається
+                    self._queue_placements.clear(); self._queue_cleared.clear()
+                    self._close_current_video(); self.refresh_all()
             else:
                 self._queue_idx = rest.index(self.orig_video)
                 self._refresh_queue_ui()
@@ -184,15 +208,18 @@ class QueueMixin:
 
     def step_queue(self, delta: int):
         if not self._video_queue: return
+        ni = max(0, min(len(self._video_queue) - 1, self._queue_idx + delta))
+        self._analyze_first([self._video_queue[ni]], False)
         if self.orig_video:
             self._queue_placements[self.orig_video] = copy.deepcopy(self.project.placements)
-        ni = max(0, min(len(self._video_queue) - 1, self._queue_idx + delta))
         if ni != self._queue_idx:
-            self._queue_idx = ni
+            was, self._queue_idx = self._queue_idx, ni
             self._refresh_queue_ui()
             path = self._video_queue[ni]
             # плашки саме цього відео; ще не відкрите відео — порожнє (експорт розставить «авто», див. черга)
-            self.load_video(path, placements=self._queue_placements.get(path, []))
+            if self.load_video(path, placements=self._queue_placements.get(path, [])) is False:
+                self._queue_idx = was                  # не відкрилось — лишаємось на попередньому відео
+                self._refresh_queue_ui()
 
     def _refresh_queue_ui(self):
         has_q = len(self._video_queue) > 1
@@ -257,4 +284,5 @@ class QueueMixin:
         self._refresh_queue_ui()
         self.statusBar().showMessage(f"У черзі {len(base)} відео", 3000)
         self.auto_apply_banner(fresh)
+        self._warm_media(fresh)
         self.proxies.prefetch(fresh)

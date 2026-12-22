@@ -87,7 +87,6 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._queue_placements: dict[str, list[Placement]] = {}
         self._queue_cleared: set[str] = set()      # відео, з яких плашки видалено: експорт без плашок
         self._clipboard_pl = None
-        self._silence_cache: dict[str, list[float]] = {}
         self._ban_dur_cache: dict[str, float] = {}
         self.setAcceptDrops(True)
 
@@ -132,7 +131,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         self._preroll = False
         self._sig = None; self.orig_video = ""
         self.proxies = ProxyManager(); self.proxies.ready.connect(self.on_proxy_ready)
-        self.setStatusBar(QStatusBar()); self.proxies.status.connect(lambda m: self.statusBar().showMessage(m))
+        self.setStatusBar(QStatusBar()); self.proxies.status.connect(self._on_proxy_status)
 
         class _ThumbSig(QObject):
             done = Signal(object, str)
@@ -291,6 +290,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
         if not self.scene.sceneRect().isEmpty():
             self.view.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
+    def keyPressEvent(self, e):
+        self.nav_key(e)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._adapt_header()
@@ -322,9 +324,9 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             import time as _t
             t0 = _t.perf_counter()
             try:
+                from core.exporter import warm_up
+                warm_up()
                 import numpy  # noqa: F401
-                from core.exporter import detect_best_encoder
-                detect_best_encoder()
             except Exception:
                 _log.warning("Фонова підготовка після старту не вдалася", exc_info=True)
             _log.info("Фонова підготовка (numpy, кодер): %.2f с", _t.perf_counter() - t0)
@@ -335,7 +337,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             if not ask_confirm(self, "Вихід", "Іде експорт. Зупинити його й вийти?"):
                 e.ignore(); return
             self._quick_export.cancel(); self._quick_export.wait(8000)
-        if self.dirty and not ask_confirm(self, "Вихід", "Є незбережені зміни. Вийти без збереження?"):
+        if self.dirty and self.has_work() and not ask_confirm(self, "Вихід", "Є незбережені зміни. Вийти без збереження?"):
             e.ignore(); return
         self._lib_save_timer.stop(); self._save_state(); self.library.save()
         from core import autosave
@@ -349,7 +351,7 @@ class MainWindow(BuildMixin, LibraryMixin, QueueMixin, ProjectMixin, PlaybackMix
             from core import autosave
             self.snapshot(); autosave.write(self.project, self.project_path)
         except Exception:
-            pass
+            _log.warning("Автозбереження не вдалося", exc_info=True)
 
     def _offer_recovery(self):
         from core import autosave

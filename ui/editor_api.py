@@ -79,7 +79,7 @@ class EditorBus(QObject):
 
 def connect_editor_bus(bus: EditorBus, win):
     """Підключає дії з прев'ю до методів головного вікна."""
-    bus.undoSnapshotRequested.connect(lambda: win.push_undo() if hasattr(win, "push_undo") else None)
+    bus.undoSnapshotRequested.connect(win.begin_gesture)
     bus.selectRequested.connect(win.select_placement)
     bus.itemMoved.connect(win.on_item_moved)
     bus.itemScaled.connect(win.on_item_scaled)

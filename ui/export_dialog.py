@@ -17,7 +17,7 @@ PRESETS = [("Як оригінал", False), ("Чернетка 720p (швидк
 
 
 class _Worker(QThread):
-    planned = Signal(list)            # [(src, out)]
+    planned = Signal(list)            # [(index, out)]
     item = Signal(int, float, str)    # index, fraction, state
     overall = Signal(float, str)
     finished_ok = Signal()
@@ -46,6 +46,10 @@ class _Row(QFrame):
         self.lbl_sub = QLabel(""); self.lbl_sub.setObjectName("dim")
         lay.addLayout(top); lay.addWidget(self.bar); lay.addWidget(self.lbl_sub)
         self.t0 = None
+
+    def reset(self, text: str = "У черзі"):
+        self.t0 = None; self.bar.setValue(0); self.lbl_sub.setText("")
+        self.lbl_state.setText(text); self.lbl_state.setStyleSheet("")
 
     def update_state(self, v: float, state: str):
         if self.t0 is None:
@@ -80,6 +84,7 @@ class ExportDialog(QDialog):
         self.keep_empty = set(keep_empty or ())       # очищені користувачем відео: без плашок, без автозаповнення
         self.ui_state = ui_state if ui_state is not None else {}
         self.worker = None
+        self._ready: set[int] = set()                 # номери вже готових відео (повтор — лише решта)
         self.warnings = list(warnings or [])
         self.settings = settings if settings is not None else {}
         # папка пачки: з налаштувань (якщо задана й існує), інакше — остання використана
@@ -201,24 +206,28 @@ class ExportDialog(QDialog):
                              export_notify=self.k_notify.isChecked(), export_loudness=loud)
         for w in (self.b_start, self.c_preset, self.s_par, self.e_tpl, self.b_folder, self.k_loud):
             w.setEnabled(False)
-        files, profs, saved, used, folder, single = self.files, self.profs, self.saved_map, self.used_profs, self.folder, self.single_out
+        self._set_cancel_btn("Скасувати", "danger_soft")
+        todo = [i for i in range(len(self.files)) if i not in self._ready]
+        for i in todo:
+            self.rows[i].reset()
+        files, profs, saved, used, folder, single = [self.files[i] for i in todo], self.profs, self.saved_map, self.used_profs, self.folder, self.single_out
         keep_empty = set(self.keep_empty)
 
         def job(wk: _Worker):
             jobs = plan_jobs(files, saved, used, profs, folder or os.path.dirname(single), name_template=tpl,
-                             keep_empty=keep_empty)
+                             keep_empty=keep_empty, numbers=todo)
             if single:
                 src, _, pr, info = jobs[0]
                 jobs = [(src, single, pr, info)]
-            wk.planned.emit([(j[0], j[1]) for j in jobs])
+            wk.planned.emit([(todo[k], j[1]) for k, j in enumerate(jobs)])
             run_batch(jobs, profs, lambda v, m: wk.overall.emit(v, m), wk.cancel,
-                      workers=1 if single else workers, item_cb=lambda i, v, st: wk.item.emit(i, v, st),
+                      workers=1 if single else workers, item_cb=lambda k, v, st: wk.item.emit(todo[k], v, st),
                       draft=draft, loudness=loud)
 
         self.t0 = time.monotonic()
         self.worker = _Worker(job)
         self.worker.planned.connect(self._on_planned)
-        self.worker.item.connect(lambda i, v, st: self.rows[i].update_state(v, st) if 0 <= i < len(self.rows) else None)
+        self.worker.item.connect(self._on_item)
         self.worker.overall.connect(self._on_overall)
         self.worker.finished_ok.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
@@ -226,8 +235,13 @@ class ExportDialog(QDialog):
         self.worker.start()
 
     def _on_planned(self, pairs):
-        for (_src, out), row in zip(pairs, self.rows, strict=False):
-            row.lbl_sub.setText("→ " + os.path.basename(out))
+        for i, out in pairs:
+            self.rows[i].lbl_sub.setText("→ " + os.path.basename(out))
+
+    def _on_item(self, i, v, st):
+        self.rows[i].update_state(v, st)
+        if st.startswith("done"):
+            self._ready.add(i)
 
     def _on_overall(self, v, msg):
         self.tb.set(v)
@@ -238,9 +252,23 @@ class ExportDialog(QDialog):
 
     def _finish(self):
         self.tb.clear()
-        self.b_cancel.setText("Закрити"); self.b_cancel.setObjectName("")
-        self.b_cancel.style().unpolish(self.b_cancel); self.b_cancel.style().polish(self.b_cancel)
+        self._set_cancel_btn("Закрити", "")
         self.b_open.setEnabled(bool(self.folder))
+
+    def _set_cancel_btn(self, text: str, obj: str):
+        self.b_cancel.setText(text); self.b_cancel.setObjectName(obj)
+        self.b_cancel.style().unpolish(self.b_cancel); self.b_cancel.style().polish(self.b_cancel)
+
+    def _offer_retry(self, text: str):
+        """Помилка або скасування: решту можна доекспортувати, не відкриваючи діалог і не чіпаючи готові відео."""
+        left = len(self.files) - len(self._ready)
+        if left:
+            self.b_start.setText(f"{text} ({left})" if len(self.files) > 1 else text)
+            for w in (self.b_start, self.c_preset, self.k_loud):
+                w.setEnabled(True)
+            if not self.single_out:
+                for w in (self.s_par, self.e_tpl, self.b_folder):
+                    w.setEnabled(True)
 
     def _on_done(self):
         self._finish()
@@ -255,10 +283,15 @@ class ExportDialog(QDialog):
         self._finish()
         if self.worker and self.worker.cancel.is_set():
             self.lbl_total.setText("Експорт скасовано")
+            for i, r in enumerate(self.rows):
+                if i not in self._ready:
+                    r.reset("Скасовано")
+            self._offer_retry("Продовжити")
         else:
             self.tb.error()
             self.lbl_total.setText("Є помилки — деталі в рядках вище")
             self.lbl_total.setToolTip(msg)
+            self._offer_retry("Повторити невдалі" if len(self.files) > 1 else "Повторити")
 
     def _cancel(self):
         if self.worker and self.worker.isRunning():

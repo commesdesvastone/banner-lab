@@ -37,6 +37,7 @@ class TimelineWidget(QWidget):
     clearAllVideosRequested = Signal()     # ПКМ → «Видалити на всіх відео» (пачка)
     undoSnapshotRequested = Signal()       # перед перетягуванням появи — знімок для Ctrl+Z
     multiSelectRequested = Signal(list, object)   # ids, головна: Ctrl/Shift+клік, рамка
+    navKey = Signal(object)                # QKeyEvent: стрілки — покадрово (MainWindow.nav_key)
     hintRequested = Signal(str)            # пояснення в рядку стану (напр. чому перетягування скасовано)
 
     def __init__(self, ctx):
@@ -51,6 +52,7 @@ class TimelineWidget(QWidget):
         self._om = None              # кеш відображення часу джерела ↔ часу готового ролика
         self._apply_metrics()
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
     def _apply_metrics(self):
         if self._compact:
@@ -107,7 +109,8 @@ class TimelineWidget(QWidget):
         return max(0.0, src)
 
     def layout_lanes(self):
-        sig = tuple((p.id, p.start, p.duration, p.mode) for p in self.ctx.project.placements)
+        # id(p): після Ctrl+Z у проєкті нові об'єкти з тими самими id — старі доріжки тримали б минулі появи
+        sig = tuple((id(p), p.start, p.duration, p.mode) for p in self.ctx.project.placements)
         if getattr(self, "_sig", None) == sig: return self._lanes
         self._sig, self._lanes = sig, self._compute_lanes()
         return self._lanes
@@ -434,6 +437,8 @@ class TimelineWidget(QWidget):
             return
         if self.drag:
             p = self.ctx.placement_by_id(self.drag["id"]); d = self.drag
+            if p is None:                    # видалили (Delete / Ctrl+Z), поки тягнули
+                self.drag = None; self._snap_t = None; self.update(); return
             dt = (pos.x() - d["x0"]) / self.pps
             no_snap = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             targets = [] if no_snap else self._snap_targets(p.id)
@@ -494,6 +499,9 @@ class TimelineWidget(QWidget):
         p, zone = self.hit(pos)
         self.setCursor(Qt.CursorShape.SizeHorCursor if zone in ("l", "r") else
                        Qt.CursorShape.OpenHandCursor if p else Qt.CursorShape.ArrowCursor)
+
+    def keyPressEvent(self, e):
+        self.navKey.emit(e)
 
     def band_ids(self, rect: QRectF) -> list:
         return [p.id for p, lane in self.layout_lanes() if self.rect_of(p, lane).intersects(rect)]

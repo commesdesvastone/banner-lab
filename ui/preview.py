@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsView,
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 import os
 import threading
+import time
 from PySide6.QtCore import QObject, Signal
 from core.keycache import get_keyed_clip, clip_key
 from core.chroma import banner_width
@@ -22,6 +23,7 @@ class ClipCache(QObject):
         self._clips: dict = {}      # key -> KeyedClip (порядок = LRU)
         self._want: dict = {}       # path -> (key, args)
         self._busy_key = None
+        self._failed: set = set()   # файл не читається: не запускати FFmpeg на кожному кадрі знову
         self._lock = threading.Lock()
         self._ev = threading.Event()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -36,7 +38,7 @@ class ClipCache(QObject):
     def request(self, path, key_on, color, inten, shadows, key_w=0):
         key = clip_key(path, key_on, color, inten, shadows, key_w)
         with self._lock:
-            if key in self._clips or self._busy_key == key:
+            if key in self._clips or self._busy_key == key or key in self._failed:
                 return key
             self._want[path] = (key, (path, key_on, color, inten, shadows, key_w))
         self._ev.set()
@@ -56,6 +58,8 @@ class ClipCache(QObject):
                 clip = get_keyed_clip(*args, cancel=stale)   # диск → або FFmpeg
                 with self._lock:
                     self._busy_key = None
+                    if clip is None and not stale():
+                        self._failed.add(key)
                     if clip is not None:
                         self._clips[key] = clip
                         total = sum(c.nbytes() for c in self._clips.values())
@@ -87,6 +91,7 @@ class BannerItem(QGraphicsPixmapItem):
         self._resizing = False
         self._hovered = False
         self._press_scene = None
+        self._wheel_t = -9.0
         self._orig_cx = 0.5
         self._orig_cy = 0.5
         self._orig_scale = 0.3
@@ -244,6 +249,10 @@ class BannerItem(QGraphicsPixmapItem):
     def wheelEvent(self, e):
         W, _ = self.layer.ctx.video_size(); pm = self.pixmap()
         if pm.isNull(): return
+        now = time.monotonic()                     # одне прокручування — один крок Ctrl+Z
+        if self.layer.pid != "ghost" and now - self._wheel_t > 0.7:
+            self.layer.bus.undoSnapshotRequested.emit()
+        self._wheel_t = now
         cur = self.scale() * self.layer.full_size()[0] / W
         self.layer.bus.itemScaled.emit(self.layer.pid, max(0.02, min(3.0, cur * (1.06 if e.delta() > 0 else 1 / 1.06))))
         e.accept()
@@ -273,6 +282,7 @@ class BannerLayer:
         self._last_t = 0.0
         self._still_pm: dict[tuple, QPixmap] = {}     # окремі кадри FFmpeg (підпис → pixmap)
         self._still_want = None; self._still_busy = False; self._disposed = False
+        self._still_bad: set[tuple] = set()           # кадри, які FFmpeg не зміг віддати: не питати знову
         still_bus().ready.connect(self._on_still_any)
         self.clip = None; self.clip_key = None
         self._want_key = None        # ключ кадрів для поточних налаштувань (можуть ще готуватись)
@@ -363,7 +373,7 @@ class BannerLayer:
     def set_source(self, path):
         if path != self.path:
             self.path, self.last, self.last_local = path, None, -9.0
-            self._still_pm.clear()
+            self._still_pm.clear(); self._still_bad.clear()
             self.player.setSource(QUrl.fromLocalFile(path)); self.player.pause()
 
     def on_frame(self, frame):
@@ -420,7 +430,7 @@ class BannerLayer:
         if pm is not None:
             self._set_still(pm)
             return
-        if self._still_busy:
+        if self._still_busy or sig in self._still_bad:
             return
         self._still_busy = True
 
@@ -450,6 +460,8 @@ class BannerLayer:
             if len(self._still_pm) >= 60:
                 self._still_pm.pop(next(iter(self._still_pm)))
             self._still_pm[sig] = pm
+        else:
+            self._still_bad.add(sig)
         if self._still_want is None or self.ctx.eyedrop or self._use_clip():
             return
         if sig == self._still_want:
@@ -537,6 +549,7 @@ class PreviewView(QGraphicsView):
     dragEntered = Signal(object)          # QDragEnterEvent / QDragMoveEvent
     dragLeft = Signal()
     dropped = Signal(object)              # QDropEvent
+    navKey = Signal(object)               # QKeyEvent: стрілки — покадрово (MainWindow.nav_key)
 
     def __init__(self, scene):
         super().__init__(scene)
@@ -565,6 +578,9 @@ class PreviewView(QGraphicsView):
             return                     # клік / перетягування плашки лише вибирає й рухає її — без play/pause
         if e.button() == Qt.MouseButton.LeftButton:
             self.backgroundClicked.emit()
+
+    def keyPressEvent(self, e):
+        self.navKey.emit(e)               # інакше стрілки «з'їдає» прокрутка QGraphicsView
 
     def dragEnterEvent(self, e):
         self.dragEntered.emit(e)

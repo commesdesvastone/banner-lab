@@ -130,6 +130,7 @@ class LibraryMixin:
         if not path: return
         name, ok = QInputDialog.getText(self, "Новий профіль", "Назва профілю:", text=Path(path).stem)
         if not ok: return
+        self._analyze_first([path], False)
         p = self.library.add_profile(path, name.strip() or Path(path).stem)
         self.current_profile_id = p.id; self.selected_id = None
         self._save_state(); self.refresh_profiles(); self.refresh_all()
@@ -155,6 +156,7 @@ class LibraryMixin:
         self._save_state(); self.refresh_profiles(); self.mark_dirty(); self.refresh_all()
 
     def add_profiles_from_paths(self, files: list[str]):
+        self._analyze_first(files, False)                    # довжини плашок — у фоні
         last = None
         for path in files:
             last = self.library.add_profile(path, Path(path).stem)

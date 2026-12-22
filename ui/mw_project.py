@@ -2,17 +2,25 @@
 (Частина MainWindow; методи працюють з тим самим self.)"""
 import copy
 import os
+import threading
+import time
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QFileDialog
 
 from core.models import PAUSE, Project, new_id, placement_from_profile, remember_use
 from core.probe import find_speech_pauses, probe
-from core.batch import fill_profile_on_video
+from core.batch import fill_profile_on_video, is_analyzed, prefetch
 from core.timing import clamp_duration, cut_by_end, overlaps, pause_video_min, place_manual, place_pause_free, tail_guard
 from .dialogs import AutoFillDialog, show_notice, ask_confirm
 from .common import GHOST
 from core.applog import get_logger
 
 _log = get_logger(__name__)
+
+
+class _AnalysisSignals(QObject):
+    progress = Signal(int, int)
+    done = Signal()
 
 
 class ProjectMixin:
@@ -26,6 +34,7 @@ class ProjectMixin:
         (прибирання відео з черги)."""
         entry = (copy.deepcopy(self.project.placements), self.selected_id,
                  self._queue_snapshot(queue) if batch else None)
+        self._edit_key = None
         self._undo_stack.append(entry)
         if len(self._undo_stack) > 50: self._undo_stack.pop(0)
         self._redo_stack.clear()
@@ -35,6 +44,46 @@ class ProjectMixin:
                     u, r = self._histories.setdefault(path, ([], []))
                     u.append(entry); r.clear()
         self._sync_undo_btns()
+
+    # Жест мишею (клік / перетягування плашки): знімок робимо на натисканні, а якщо нічого не змінилось —
+    # прибираємо. Раніше кожен клік по плашці лишав порожній крок Ctrl+Z і стирав Ctrl+Y.
+    def begin_gesture(self):
+        redo = list(self._redo_stack)
+        self.push_undo()
+        self._gesture = (self._undo_stack[-1], redo)
+
+    def finish_gesture(self):
+        g, self._gesture = getattr(self, "_gesture", None), None
+        if (g and self._undo_stack and self._undo_stack[-1] is g[0]
+                and [p.to_dict() for p in g[0][0]] == [p.to_dict() for p in self.project.placements]):
+            self._undo_stack.pop(); self._redo_stack[:] = g[1]
+            self._sync_undo_btns(); self._sig = None; self._remember_selected()
+            return
+        self.mark_dirty()
+
+    def edit_undo(self, key):
+        """Крок Ctrl+Z для полів інспектора: серія змін одного поля (слайдер, набір числа) — один крок."""
+        now, k = time.monotonic(), (self.selected_id, key)
+        if getattr(self, "_edit_key", None) != k or now - self._edit_t > 1.0:
+            self.push_undo()
+        self._edit_key, self._edit_t = k, now
+
+    def _rebind_pause(self):
+        """Поява, на паузі якої стоїть прев'ю, змінилась: після Ctrl+Z — новий об'єкт із тим самим id, після
+        видалення чи заміни — її немає (відео йде далі або далі стоїть, якщо стояло)."""
+        if not self.pause_ctx:
+            return
+        p = self.placement_by_id(self.pause_ctx.id)
+        if p is not None and p.mode == PAUSE:
+            self.pause_ctx = p
+        elif self._pause_running:
+            self.pause_timer.stop(); self.end_pause()
+        else:
+            self.stop_pause()
+
+    def has_work(self) -> bool:
+        """Чи є що втрачати: плашки (на будь-якому відео черги) або відкритий файл проєкту."""
+        return bool(self.project.placements or self.project_path or any(self._queue_placements.values()))
 
     def _switch_history(self, old: str, new: str):
         """Інше відео відкрито — Ctrl+Z / Ctrl+Y працюють з його власною історією."""
@@ -57,6 +106,7 @@ class ProjectMixin:
 
     def _restore_step(self, entry, other_stack: list, undo: bool):
         pls, sel, snap = entry
+        self._edit_key = None
         back = (copy.deepcopy(self.project.placements), self.selected_id,
                 self._queue_snapshot(len(snap) > 2) if snap is not None else None)
         other_stack.append(back)
@@ -73,6 +123,7 @@ class ProjectMixin:
                 return
             pls = copy.deepcopy(qmap.get(self.orig_video, pls))
         self.project.placements, self.selected_id = pls, sel
+        self._rebind_pause()
         self._sync_undo_btns(); self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
     def _restore_queue(self, queue: list, cur: str, qmap: dict, sel):
@@ -166,7 +217,7 @@ class ProjectMixin:
         n = len(self.project.placements)
         if not n: return
         self.push_undo()
-        self.project.placements.clear()
+        self.project.placements.clear(); self._rebind_pause()
         if self.orig_video: self._queue_cleared.add(self.orig_video)
         self.selected_id = None
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
@@ -194,7 +245,7 @@ class ProjectMixin:
             if path in self._queue_placements:
                 self._queue_placements[path] = []
         self._queue_cleared.update(self._video_queue)        # експорт: без плашок, без автозаповнення
-        self.project.placements = []; self.selected_id = None
+        self.project.placements = []; self.selected_id = None; self._rebind_pause()
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
         self.statusBar().showMessage(f"Видалено {n} плашок на {m} відео. Ctrl+Z — відновити", 5000)
 
@@ -252,8 +303,15 @@ class ProjectMixin:
             path, _ = QFileDialog.getSaveFileName(self, "Зберегти проєкт", "", "BANNER LAB (*.bsproj)")
             if not path: return
             if not path.endswith(".bsproj"): path += ".bsproj"
-            self.project_path = path
-        self.snapshot(); self.project.save(self.project_path); self.dirty = False
+        else:
+            path = self.project_path
+        self.snapshot()
+        try:
+            self.project.save(path)
+        except OSError as e:
+            show_notice(self, "Проєкт", f"Не вдалося зберегти: {e}\nСпробуйте іншу папку: ☰ → «Зберегти як…»", "error")
+            return
+        self.project_path = path; self.dirty = False
         import time as _t; self._saved_at = _t.time(); self.update_title()
         from core import autosave; autosave.clear()
         self._remember_recent(self.project_path)
@@ -262,12 +320,21 @@ class ProjectMixin:
         if not path:
             path, _ = QFileDialog.getOpenFileName(self, "Відкрити проєкт", "", "BANNER LAB (*.bsproj)")
         if not path: return
+        if self.dirty and self.has_work() and not ask_confirm(
+                self, "Відкрити проєкт", "Є незбережені зміни. Відкрити інший проєкт без збереження?"):
+            return
         try: pr = Project.load(path)
         except Exception as e: show_notice(self, "Проєкт", f"Не вдалося відкрити: {e}", "error"); return
+        # проєкт відкривається на чистому місці: без черги, відео, історії Ctrl+Z та автоплашки попередньої роботи
+        self._auto_token = getattr(self, "_auto_token", 0) + 1; self._auto_banner_busy = False
+        if self.orig_video: self._close_current_video()
+        self._video_queue = []; self._queue_idx = -1; self._queue_placements.clear(); self._queue_cleared.clear()
         self.library.merge_missing(pr.profiles); self.project = pr; self.project_path = path
         self.selected_id = None; self.refresh_profiles()
         if pr.video_path and os.path.exists(pr.video_path): self.load_video(pr.video_path)
         else: show_notice(self, "Проєкт", f"Відео не знайдено:\n{pr.video_path}\nВідкрийте його через «＋ Відео».", "warn")
+        self._undo_stack, self._redo_stack = [], []; self._histories.clear(); self._sync_undo_btns()
+        self._refresh_queue_ui()
         n_clamped = self.clamp_placements_to_clips()     # старі проєкти: поява не довша за кліп плашки
         self.dirty = bool(n_clamped); self.refresh_all()
         if n_clamped:
@@ -278,10 +345,28 @@ class ProjectMixin:
         from .start_panel import add_recent
         add_recent(self._ui_state, path); self._save_state()
 
-    def _get_silence_points(self, path: str) -> list[float]:
-        if path not in self._silence_cache:
-            self._silence_cache[path] = find_speech_pauses(path)
-        return self._silence_cache[path]
+    def _analyze_first(self, paths: list, silence: bool):
+        """Прочитати відео й паузи мовлення у фонових потоках; вікно перемальовується і показує прогрес
+        (раніше це йшло по одному в GUI-потоці: 16 відео — 14 с «Не відповідає»)."""
+        todo = [p for p in paths if not is_analyzed(p, silence)]
+        if not todo:
+            return
+        from PySide6.QtCore import QEventLoop
+        loop = QEventLoop()
+        sig = _AnalysisSignals()
+        sig.progress.connect(lambda n, m: self.statusBar().showMessage(f"Аналізую відео: {n} / {m}…"))
+        sig.done.connect(loop.quit)
+
+        def run():
+            try:
+                prefetch(todo, todo if silence else (), on_done=sig.progress.emit)
+            finally:
+                sig.done.emit()
+        threading.Thread(target=run, name="analyze", daemon=True).start()
+        self.statusBar().showMessage("Читаю відео…")
+        loop.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+        if self.statusBar().currentMessage().startswith(("Читаю відео", "Аналізую відео")):
+            self.statusBar().clearMessage()
 
     def add_placement(self):
         p = self.cur_profile()
@@ -322,8 +407,9 @@ class ProjectMixin:
             self.statusBar().showMessage(f"Розставляю «{p.name}» на {len(paths)} відео…")
             QApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
         try:
+            self._analyze_first(paths, bool(p.auto_smart_pause))
             computed = {path: self.compute_fill(p, path, self.info.duration if path == self.orig_video else None,
-                                                self._get_silence_points,
+                                                find_speech_pauses,
                                                 self._kept_pauses(p, path, replace_all)) for path in paths}
         finally:
             if batch:
@@ -408,12 +494,7 @@ class ProjectMixin:
             self._queue_cleared.discard(path)
         self._ui_state["last_applied_profile_id"] = p.id
         self.selected_id = None
-        if self.pause_ctx and self.placement_by_id(self.pause_ctx.id) is None:
-            # замінили плашку, на паузі якої стоїть прев'ю: відео йде далі (або далі стоїть, якщо стояло)
-            if self._pause_running:
-                self.pause_timer.stop(); self.end_pause()
-            else:
-                self.stop_pause()
+        self._rebind_pause()
         self.mark_dirty(); self.refresh_all(); self._refresh_queue_ui()
 
     # --- автоплашка: остання використана плашка сама стає на нові відео (Налаштування → Плашки) ---
@@ -429,33 +510,25 @@ class ProjectMixin:
         paths = [x for x in dict.fromkeys(paths) if x and x not in self._queue_cleared]
         if not p or not paths:
             return
-        import threading
         import time as _t
         self._auto_token = getattr(self, "_auto_token", 0) + 1
         token, self._auto_banner_busy = self._auto_token, True
         cur = self.orig_video
         paths.sort(key=lambda x: x != cur)                # спершу відкрите відео — його видно одразу
-        cache = dict(self._silence_cache)
-
-        def silence(path):
-            if path not in cache:
-                cache[path] = find_speech_pauses(path)
-            return cache[path]
 
         def run():
             t0 = _t.perf_counter()
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=2) as ex:      # паузи мовлення — по 2 FFmpeg одночасно
-                got = list(ex.map(lambda path: self.compute_fill(p, path, None, silence), paths))
+                got = list(ex.map(lambda path: self.compute_fill(p, path, None, find_speech_pauses), paths))
             out = dict(zip(paths, got, strict=True))
             _log.info("Автоплашка «%s»: %d відео за %.2f с", p.name, len(paths), _t.perf_counter() - t0)
-            self._auto_sig.done.emit((token, p.id, out, cache))
+            self._auto_sig.done.emit((token, p.id, out))
         threading.Thread(target=run, name="auto-banner", daemon=True).start()
         self.statusBar().showMessage(f"Додаю плашку «{p.name}» на {len(paths)} відео…")
 
     def _on_auto_banner(self, res):
-        token, pid, computed, cache = res
-        self._silence_cache.update(cache)
+        token, pid, computed = res
         if token != getattr(self, "_auto_token", 0):
             return                                        # черга змінилась — запущено новіший підрахунок
         self._auto_banner_busy = False
@@ -474,13 +547,8 @@ class ProjectMixin:
         self.statusBar().showMessage(f"Плашку «{p.name}» додано на {n} відео · Ctrl+Z — прибрати", 6000)
 
     def _video_duration(self, path: str) -> float:
-        """Довжина відео з черги (кеш, щоб не запускати ffprobe щоразу)."""
-        cache = getattr(self, "_dur_cache", None)
-        if cache is None:
-            cache = self._dur_cache = {}
-        if path not in cache:
-            cache[path] = probe(path).duration
-        return cache[path]
+        """Довжина відео з черги (probe сам кешує, поки файл не змінився)."""
+        return probe(path).duration
 
     def banner_box_frac(self, prof, scale: float) -> tuple[float, float]:
         """Розмір повного кадру плашки як частка кадру відео (ширина, висота) при масштабі scale."""
@@ -542,6 +610,7 @@ class ProjectMixin:
     def delete_placement(self, pid):
         self.push_undo()
         self.project.placements = [p for p in self.project.placements if p.id != pid]
+        self._rebind_pause()
         if not self.project.placements and self.orig_video:
             self._queue_cleared.add(self.orig_video)          # останню плашку видалено — експорт без плашок
         if self.selected_id == pid: self.selected_id = None
@@ -556,6 +625,7 @@ class ProjectMixin:
         if len(ids) > 1:
             self.push_undo()
             self.project.placements = [p for p in self.project.placements if p.id not in ids]
+            self._rebind_pause()
             if not self.project.placements and self.orig_video:
                 self._queue_cleared.add(self.orig_video)
             self.selected_id = None; self._ghost_visible = False

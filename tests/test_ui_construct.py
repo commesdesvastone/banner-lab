@@ -48,5 +48,5 @@ w._refresh_queue_ui(); w.refresh_profiles(); w.refresh_all(); w._adapt_header()
 w._update_pause_badge(); w.jump_placement(1); w._autosave(); w._offer_recovery()
 from ui.export_dialog import ExportDialog
 d = ExportDialog(w, ["/tmp/a.mp4", "/tmp/b.mp4"], {}, {}, [], ui_state={})
-d._update_summary(); d._on_planned([("/tmp/a.mp4", "/tmp/out/a.mp4")]); d.rows[0].update_state(0.5, "work"); d.rows[1].update_state(1.0, "done: x")
+d._update_summary(); d._on_planned([(0, "/tmp/out/a.mp4")]); d.rows[0].update_state(0.5, "work"); d.rows[1].update_state(1.0, "done: x")
 print("[OK] MainWindow, collapsible left column, refresh paths and ExportDialog construct without errors (stub Qt)")
