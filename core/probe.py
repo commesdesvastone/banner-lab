@@ -10,12 +10,15 @@ from .applog import get_logger
 _log = get_logger(__name__)
 
 _NOWIN: dict[str, Any] = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+# + BELOW_NORMAL_PRIORITY_CLASS: легкі копії для прев'ю й мініатюри поступаються аналізу, експорту та інтерфейсу
+_NOWIN_LOW: dict[str, Any] = {"creationflags": 0x08000000 | 0x00004000} if sys.platform == "win32" else {}
 
 
-def run_cmd(args):
-    """subprocess.run, що працює і без консолі (pythonw): stdin/stdout/stderr задані явно."""
+def run_cmd(args, low: bool = False):
+    """subprocess.run, що працює і без консолі (pythonw): stdin/stdout/stderr задані явно.
+    low — знижений пріоритет: фонова робота, на яку ніхто не чекає."""
     return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          encoding="utf-8", errors="replace", **_NOWIN)
+                          encoding="utf-8", errors="replace", **(_NOWIN_LOW if low else _NOWIN))
 
 
 def find_tool(name: str) -> str:
@@ -37,6 +40,7 @@ def find_tool(name: str) -> str:
 @dataclass
 class MediaInfo:
     duration: float; width: int; height: int; fps: float; has_audio: bool; has_video: bool
+    audio_codec: str = ""
 
 
 def _frac(s: str) -> float:
@@ -72,11 +76,27 @@ def _disk() -> dict[str, list]:
     return _DISK
 
 
+def is_probed(path: str) -> bool:
+    """Чи відповість probe() без запуску ffprobe."""
+    import os
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+    if key in _PROBE_CACHE:
+        return True
+    with _DISK_LOCK:
+        row = _disk().get(f"{key[0]}|{key[1]}|{key[2]}")
+    return isinstance(row, list) and len(row) == 7
+
+
 def _disk_put(k: str, info: MediaInfo) -> None:
     from . import fsutil
     with _DISK_LOCK:
         d = _disk()
-        d[k] = [info.duration, info.width, info.height, info.fps, info.has_audio, info.has_video]
+        d[k] = [info.duration, info.width, info.height, info.fps, info.has_audio, info.has_video,
+                info.audio_codec]
         while len(d) > _DISK_MAX:                     # найстаріші записи — першими (порядок вставки)
             d.pop(next(iter(d)))
         text = json.dumps(d, ensure_ascii=False)
@@ -99,9 +119,10 @@ def probe(path: str) -> MediaInfo:
     if key:
         with _DISK_LOCK:
             row = _disk().get(dk)
-        if isinstance(row, list) and len(row) == 6:
+        if isinstance(row, list) and len(row) == 7:       # старі записи (без кодека звуку) — пробуємо заново
             try:
-                info = MediaInfo(float(row[0]), int(row[1]), int(row[2]), float(row[3]), bool(row[4]), bool(row[5]))
+                info = MediaInfo(float(row[0]), int(row[1]), int(row[2]), float(row[3]), bool(row[4]), bool(row[5]),
+                                 str(row[6]))
                 _PROBE_CACHE[key] = copy.copy(info)
                 return info
             except (TypeError, ValueError):
@@ -121,7 +142,9 @@ def _probe_uncached(path: str) -> MediaInfo:
     if r.returncode or not r.stdout:
         raise RuntimeError((r.stderr or "").strip() or "ffprobe не повернув даних (невідомий формат файлу?)")
     d = json.loads(r.stdout)
-    v = next((s for s in d["streams"] if s["codec_type"] == "video"), None)
+    # обкладинка (attached_pic) — не відеодоріжка: інакше аудіофайл із картинкою виглядав би як відео
+    v = next((s for s in d["streams"] if s["codec_type"] == "video"
+              and not (s.get("disposition") or {}).get("attached_pic")), None)
     a = next((s for s in d["streams"] if s["codec_type"] == "audio"), None)
     dur = float(d["format"].get("duration") or (v or {}).get("duration") or 0)
     w, h = (int(v["width"]), int(v["height"])) if v else (0, 0)
@@ -133,29 +156,49 @@ def _probe_uncached(path: str) -> MediaInfo:
         if abs(rot) % 180 == 90: w, h = h, w
     return MediaInfo(dur, w, h,
                      (_frac(v.get("avg_frame_rate", "0/1")) or _frac(v.get("r_frame_rate", "25/1"))) if v else 0.0,
-                     a is not None, v is not None)
+                     a is not None, v is not None, str((a or {}).get("codec_name") or ""))
 
 
-def find_speech_pauses(path: str, noise_db: int = -32, min_dur: float = 0.20) -> list[float]:
-    """Знаходить природні паузи в мовленні (середини тиші) через FFmpeg silencedetect."""
-    import re
-    import os
-    import time
-    t0 = time.perf_counter()
+NOISE_DB, MIN_SILENCE_S = -32, 0.20
+PAUSES_KEY = f"{NOISE_DB}|{MIN_SILENCE_S}"      # ключ кешу для типових параметрів
+
+
+def find_speech_pauses(path: str, noise_db: int = NOISE_DB, min_dur: float = MIN_SILENCE_S) -> list[float]:
+    """Знаходить природні паузи в мовленні (середини тиші) через FFmpeg silencedetect.
+    Результат кешується на диску (mediacache): повторний аналіз того самого файлу миттєвий."""
+    from .mediacache import cached
     try:
-        r = run_cmd([
-            find_tool("ffmpeg"), "-v", "info", "-nostdin", "-i", path,
-            "-vn", "-af", f"silencedetect=noise={noise_db}dB:d={min_dur}",
-            "-f", "null", "-"
-        ])
-        text = r.stderr or ""
-        starts = [float(x) for x in re.findall(r"silence_start:\s*([\d.]+)", text)]
-        ends = [float(x) for x in re.findall(r"silence_end:\s*([\d.]+)", text)]
-        pts = []
-        for s, e in zip(starts, ends, strict=False):   # остання тиша може не мати кінця
-            pts.append(round((s + e) / 2.0, 2))
-        _log.info("Паузи мовлення %s: %d за %.2f с", os.path.basename(path), len(pts), time.perf_counter() - t0)
-        return pts
+        if not probe(path).has_audio:
+            return []
+        return list(cached("pauses", path, lambda: _speech_pauses_uncached(path, noise_db, min_dur),
+                           f"{noise_db}|{min_dur}"))
     except Exception:
         return []
 
+
+def _speech_pauses_uncached(path: str, noise_db: int, min_dur: float) -> list[float]:
+    import os
+    import time
+    t0 = time.perf_counter()
+    r = run_cmd([find_tool("ffmpeg"), "-v", "info", "-nostats", "-nostdin", "-i", path,
+                 "-map", "0:a:0", "-af", f"silencedetect=noise={noise_db}dB:d={min_dur}", "-f", "null", "-"])
+    if r.returncode:
+        raise RuntimeError((r.stderr or "")[-300:])
+    pts = parse_silences(r.stderr or "")
+    _log.info("Паузи мовлення %s: %d за %.2f с", os.path.basename(path), len(pts), time.perf_counter() - t0)
+    return pts
+
+
+def parse_silences(text: str) -> list[float]:
+    """Середини тиші з журналу silencedetect. Пари складаються по порядку рядків: початок може бути від'ємним
+    (зсув AAC на старті), а остання тиша — без кінця, тож окремі списки початків і кінців роз'їжджались."""
+    import re
+    pts: list[float] = []
+    start: float | None = None
+    for what, num in re.findall(r"silence_(start|end):\s*(-?[\d.]+)", text):
+        if what == "start":
+            start = max(0.0, float(num))
+        elif start is not None:
+            pts.append(round((start + float(num)) / 2.0, 2))
+            start = None
+    return pts

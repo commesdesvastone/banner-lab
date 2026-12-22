@@ -13,7 +13,7 @@ from .applog import get_logger
 
 _log = get_logger(__name__)
 MAX_WORKERS = 2
-URGENT, NORMAL = 0, 1
+URGENT, NORMAL, WARM = 0, 1, 2      # WARM — підготовка наперед (паузи мовлення), коли інших задач немає
 
 
 class BgPool:

@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 from .store import app_dir
 from . import fsutil
+from .exporter import hw_accel_enabled
 from .probe import find_tool, run_cmd
 
 MAIN_LONG, BANNER_W = 720, 320   # довша сторона main-проксі (підходить і для 9:16)
+CACHE_BYTES = 3 * 1024 ** 3      # стеля папки проксі (найдавніші видаляються)
 HEAVY_LONG = 1920                # вище 1080p (довша сторона) — прев'ю з легкої копії
 HEAVY_BITRATE = 12_000_000       # або бітрейт вище 12 Мбіт/с (телефонні 4K/60, ProRes тощо)
 
@@ -39,6 +41,26 @@ def existing(src: str, kind: str):
         return None
 
 
+def evict(limit: int = CACHE_BYTES, keep: str = "") -> None:
+    """Прибрати найдавніші проксі понад `limit` (раніше папка росла без обмежень). Відкриті файли Windows не
+    віддає — їх пропускаємо; потрібна проксі створиться знову."""
+    try:
+        files = [(f.stat().st_mtime, f.stat().st_size, f) for f in proxy_dir().glob("*.mp4")
+                 if ".tmp" not in f.name]
+    except OSError:
+        return
+    total = sum(s for _, s, _ in files)
+    for _, size, f in sorted(files, key=lambda x: x[0]):
+        if total <= limit:
+            break
+        if str(f) == keep:
+            continue
+        try:
+            f.unlink(); total -= size
+        except OSError:
+            continue
+
+
 def make_proxy(src: str, kind: str, has_audio: bool = True) -> str:
     dst = proxy_path(src, kind); tmp = fsutil.tmp_for(dst)
     if kind == "main":
@@ -49,13 +71,14 @@ def make_proxy(src: str, kind: str, has_audio: bool = True) -> str:
             "-vf", vf, "-g", "8", "-keyint_min", "8", "-pix_fmt", "yuv420p"]
     aud = ["-c:a", "aac", "-b:a", "128k"] if has_audio else ["-an"]
     attempts = []
-    if kind == "main":
+    if kind == "main" and hw_accel_enabled():       # Налаштування → «Апаратне прискорення»
         attempts.append(base + ["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "30", "-b:v", "0"] + aud)
     attempts.append(base + ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "28"] + aud)
     err = ""
     for a in attempts:
-        r = run_cmd(a + ["-movflags", "+faststart", str(tmp)])
+        r = run_cmd(a + ["-movflags", "+faststart", str(tmp)], low=True)
         if r.returncode == 0 and tmp.exists() and fsutil.replace(tmp, dst):
+            evict(keep=str(dst))
             return str(dst)
         err = r.stderr
         try: tmp.unlink()

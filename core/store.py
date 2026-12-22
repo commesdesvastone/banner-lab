@@ -22,7 +22,8 @@ def load_ui_state() -> dict:
     if not p.exists():
         return {}
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
     except Exception:
         return {}
 
@@ -50,7 +51,10 @@ class Library:
             d = json.loads(self.path.read_text(encoding="utf-8"))
         except Exception:
             _log.error("library.json пошкоджено, перейменовано на .broken", exc_info=True)
-            self.path.rename(self.path.with_suffix(".broken"))
+            try:
+                os.replace(self.path, self.path.with_suffix(".broken"))   # rename() на Windows падає, якщо .broken уже є
+            except OSError:
+                _log.error("Не вдалося перейменувати library.json", exc_info=True)
             return
         self.profiles = {p["id"]: BannerProfile.from_dict(p) for p in d.get("profiles", [])}
         self.templates = [PatternTemplate.from_dict(t) for t in d.get("templates", [])]

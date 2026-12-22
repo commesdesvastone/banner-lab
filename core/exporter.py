@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from .models import Project, Placement, BannerProfile, PAUSE
@@ -42,7 +43,8 @@ class ExportPlan:
     total_duration: float
     script_path: str
     encoder_label: str = "CPU · libx264"
-    fc_lines: list | None = None # рядки filter_complex (для тестів і діагностики)
+    fc_lines: list | None = None # рядки filter_complex, відео + звук (для тестів і діагностики)
+    audio_script: str = ""       # окремий граф звуку ("" — звук копіюється або його немає)
 
 
 def _f(x: float) -> str: return f"{x:.6f}"
@@ -59,7 +61,26 @@ def _banner_len(prof: BannerProfile) -> float | None:
 
 @functools.lru_cache(maxsize=1)
 def _supports_new_fc_flag() -> bool:
-    """Перевіряє підтримку -/filter_complex у поточному білді FFmpeg."""
+    """Перевіряє підтримку -/filter_complex у поточному білді FFmpeg (результат — у дисковому кеші: перевірка — це
+    до трьох запусків ffmpeg, тобто секунди перед першим експортом)."""
+    from .mediacache import cached
+    try:
+        return bool(cached("fcflag", find_tool("ffmpeg"), _detect_new_fc_flag))
+    except Exception:
+        return False
+
+
+def warm_up() -> None:
+    """Для фонового потоку на старті. Перший запуск ffprobe/ffmpeg після ввімкнення комп'ютера буває 3–12 с (диск,
+    перевірка антивірусом) — хай це мине до того, як користувач відкриє відео. Далі — усе, що перший експорт інакше
+    рахував би сам: кодер і прапорець FFmpeg."""
+    for tool in ("ffprobe", "ffmpeg"):
+        run_cmd([find_tool(tool), "-version"])
+    detect_best_encoder()
+    _supports_new_fc_flag()
+
+
+def _detect_new_fc_flag() -> bool:
     try:
         out = run_cmd([find_tool("ffmpeg"), "-hide_banner", "-h"]).stdout or ""
         if "-/filter_complex" in out:
@@ -183,6 +204,8 @@ def _encoder_args(encoder: str, crf: int, preset: str) -> tuple[str, list[str]]:
     if encoder == "auto":
         _, label, vargs = active_encoder()
         return label, vargs
+    if encoder == "cpu_turbo":                # запасний варіант export_one, коли GPU-кодер відмовив
+        return CPU_TURBO[1], CPU_TURBO[2]
     if encoder == "h264_nvenc":
         return "GPU · NVIDIA NVENC", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(crf), "-b:v", "0"]
     if encoder == "h264_qsv":
@@ -192,15 +215,23 @@ def _encoder_args(encoder: str, crf: int, preset: str) -> tuple[str, list[str]]:
     return "CPU · libx264", ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-threads", "0"]
 
 
+def _write_script(lines: list[str]) -> str:
+    fd, path = tempfile.mkstemp(suffix=".txt", prefix="bs_filter_")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(";\n".join(lines))
+    return path
+
+
 def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                encoder: str = "auto", crf: int = 18, preset: str = "veryfast",
                hwdec: bool = False, video_only: bool = False, out_short: int = 0,
-               loudness: bool = False, duck: bool = True) -> ExportPlan:
+               loudness: bool = False, duck: bool = True, final_path: str = "") -> ExportPlan:
+    """final_path — остаточна назва, якщо out_path тимчасовий: саме її не можна ставити поверх вхідних файлів."""
     fps = src.fps if (src.fps and not math.isnan(src.fps) and 1.0 <= src.fps <= 120.0) else 30.0
     frame = 1.0 / fps
     W, H = src.width, src.height
 
-    out_abs = os.path.abspath(out_path)
+    out_abs = os.path.abspath(final_path or out_path)
     if os.path.abspath(project.video_path) == out_abs:
         raise ValueError("Вихідний файл не може перезаписувати вхідне відео.")
 
@@ -240,7 +271,11 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         shift = sum(p.duration for t, p in zip(cut_t, pauses, strict=True) if t <= s)
         return s + shift
 
-    fc, inputs = [], []
+    # Відео і звук — два незалежні графи (fc / afc): FFmpeg 7+ виконує кожен у своєму потоці, тож loudnorm і
+    # мікшування не гальмують відео. Результат побітово той самий, що з одним графом.
+    fc: list[str] = []
+    afc: list[str] = []
+    inputs: list[str] = []
     # --- 3. основне відео ---
     if n_seg == 1:
         fc.append("[0:v]setsar=1[vm]")
@@ -268,17 +303,17 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         pass
     elif src.has_audio:
         if n_seg == 1:
-            fc.append(f"[0:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo[am]")
+            afc.append(f"[0:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo[am]")
         else:
-            fc.append(f"[0:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={n_seg}"
+            afc.append(f"[0:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={n_seg}"
                       + "".join(f"[as{i}]" for i in range(n_seg)))
             for i in range(n_seg):
                 a, b = bounds[i], bounds[i + 1]
                 pad = f",apad=pad_dur={_f(pauses[i].duration)}" if i < len(pauses) else ""
-                fc.append(f"[as{i}]atrim=start={_f(a)}:end={_f(b)},asetpts=PTS-STARTPTS{pad}[a{i}]")
-            fc.append("".join(f"[a{i}]" for i in range(n_seg)) + f"concat=n={n_seg}:v=0:a=1[am]")
+                afc.append(f"[as{i}]atrim=start={_f(a)}:end={_f(b)},asetpts=PTS-STARTPTS{pad}[a{i}]")
+            afc.append("".join(f"[a{i}]" for i in range(n_seg)) + f"concat=n={n_seg}:v=0:a=1[am]")
     else:
-        fc.append(f"anullsrc=r={SR}:cl=stereo,atrim=0:{_f(total)},asetpts=PTS-STARTPTS[am]")
+        afc.append(f"anullsrc=r={SR}:cl=stereo,atrim=0:{_f(total)},asetpts=PTS-STARTPTS[am]")
 
     # --- 5. банери (дедуплікація декодування та хромакею + масштабування ДО хромакею) ---
     jobs = []  # (placement, profile, out_start)
@@ -369,16 +404,16 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                 k, p, S = aud_items[0]
                 ms = int(round(S * 1000))
                 spd_f = f"atempo={_f(max(0.5, min(2.0, spd)))}," if abs(spd - 1.0) > 0.01 else ""
-                fc.append(f"[{idx}:a]{spd_f}aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                afc.append(f"[{idx}:a]{spd_f}aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,"
                           f"atrim=0:{_f(p.duration)},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ba{k}]")
                 audio_labels.append(f"ba{k}")
             else:
                 asplit_lbls = "".join(f"[bag{g_idx}_{j}]" for j in range(len(aud_items)))
                 spd_f = f"atempo={_f(max(0.5, min(2.0, spd)))}," if abs(spd - 1.0) > 0.01 else ""
-                fc.append(f"[{idx}:a]{spd_f}aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={len(aud_items)}{asplit_lbls}")
+                afc.append(f"[{idx}:a]{spd_f}aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,asplit={len(aud_items)}{asplit_lbls}")
                 for j, (k, p, S) in enumerate(aud_items):
                     ms = int(round(S * 1000))
-                    fc.append(f"[bag{g_idx}_{j}]atrim=0:{_f(p.duration)},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ba{k}]")
+                    afc.append(f"[bag{g_idx}_{j}]atrim=0:{_f(p.duration)},asetpts=PTS-STARTPTS,adelay={ms}|{ms}[ba{k}]")
                     audio_labels.append(f"ba{k}")
 
     # Затемнення фону: ОДИН фільтр eq на все відео замість повнокадрового overlay на кожну плашку.
@@ -456,16 +491,18 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         dk = terms[0]
         for t_ in terms[1:]:
             dk = f"max({dk},{t_})"
-        fc.append(f"[am]volume='1-0.75*({dk})':eval=frame[amd]")   # −12 дБ під плашкою
+        afc.append(f"[am]volume='1-0.75*({dk})':eval=frame[amd]")   # −12 дБ під плашкою
         audio_labels[0] = "amd"
-    copy_audio = (not video_only) and (not loudness) and (src.has_audio and n_seg == 1 and len(audio_labels) == 1)
+    # Пряме копіювання звуку 1:1 — лише для кодеків, які MP4-плеєри й соцмережі точно розуміють: PCM із .mov чи
+    # Opus/Vorbis із .webm/.mkv перекодовуємо в AAC.
+    copy_audio = (not video_only) and (not loudness) and (src.has_audio and n_seg == 1 and len(audio_labels) == 1) \
+        and src.audio_codec in ("", "aac", "mp3")
     if copy_audio:
-        # Видаляємо непотрібне перекодування звуку: пряме копіювання 1:1
-        fc = [line for line in fc if not line.startswith("[0:a]aresample=")]
+        afc = []
     if video_only:
         a_label = ""
     elif len(audio_labels) > 1:
-        fc.append("".join(f"[{l}]" for l in audio_labels)
+        afc.append("".join(f"[{l}]" for l in audio_labels)
                   + f"amix=inputs={len(audio_labels)}:normalize=0:duration=first:dropout_transition=0,"
                     f"alimiter=limit=0.98[aout]")
         a_label = "aout"
@@ -473,7 +510,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
         a_label = audio_labels[0]
     if loudness and not video_only:
         # гучність як рекомендують платформи коротких відео: −14 LUFS, піки не вище −1,5 dBTP
-        fc.append(f"[{a_label}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample={SR}[aln]")
+        afc.append(f"[{a_label}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample={SR}[aln]")
         a_label = "aln"
     if out_short and min(W, H) > out_short:
         # пресет «Чернетка»: менша сторона = out_short (масштаб наприкінці — геометрія плашок не змінюється)
@@ -485,14 +522,14 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
     # --- 6. кодек ---
     enc_label, venc = _encoder_args(encoder, crf, preset)
 
-    fd, script = tempfile.mkstemp(suffix=".txt", prefix="bs_filter_"); os.close(fd)
-    with open(script, "w", encoding="utf-8") as fh:
-        fh.write(";\n".join(fc))
-    fcflag = ["-/filter_complex", script] if _supports_new_fc_flag() else ["-filter_complex_script", script]
+    flag = "-/filter_complex" if _supports_new_fc_flag() else "-filter_complex_script"
+    script = _write_script(fc)
+    a_script = _write_script(afc) if afc else ""
+    fcflag = [flag, script, *([flag, a_script] if a_script else [])]
     if video_only:
         a_map = ["-an"]
     elif copy_audio:
-        a_map = ["-map", "0:a", "-c:a", "copy"]
+        a_map = ["-map", "0:a:0", "-c:a", "copy"]
     else:
         a_map = ["-map", f"[{a_label}]", "-c:a", "aac", "-b:a", "192k", "-ar", str(SR)]
     args = [find_tool("ffmpeg"), "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
@@ -500,7 +537,7 @@ def build_plan(project: Project, profiles: dict, src: MediaInfo, out_path: str,
             "-map", "[vout]", *a_map, *CLEAN_META, *venc,
             "-r", _f(fps), "-pix_fmt", "yuv420p",
             "-t", _f(total), *([] if video_only else ["-movflags", "+faststart"]), out_path]
-    return ExportPlan(args, total, script, enc_label, fc_lines=list(fc))
+    return ExportPlan(args, total, script, enc_label, fc_lines=fc + afc, audio_script=a_script)
 
 
 def run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Event | None = None) -> None:
@@ -509,8 +546,11 @@ def run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Event
     try:
         _run_export(plan, on_progress, cancel_event)
     finally:
-        if _TIMING is not None:
-            _TIMING.append((time.perf_counter() - t0, "RENDER " + " ".join(map(str, plan.args))[:220]))
+        note_timing(time.perf_counter() - t0, "RENDER " + " ".join(map(str, plan.args))[:220])
+        for s in (plan.script_path, plan.audio_script):
+            if s:
+                try: os.remove(s)
+                except OSError: pass
 
 
 def _run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Event | None = None) -> None:
@@ -532,21 +572,26 @@ def _run_export(plan: ExportPlan, on_progress=None, cancel_event: threading.Even
         if on_progress: on_progress(1.0)
     finally:
         if proc.poll() is None: proc.kill()
-        try: os.remove(plan.script_path)
-        except OSError: pass
+        proc.wait()                               # файл результату звільнено — його можна видалити чи перейменувати
 
 
-_TIMING: list | None = None
+# Заміри кроків експорту — свої в кожному потоці: у пачці два відео експортуються одночасно
+_timing = threading.local()
+
+
+def note_timing(seconds: float, what: str) -> None:
+    items = getattr(_timing, "items", None)
+    if items is not None:
+        items.append((seconds, what))
 
 
 def _write_timing_log(label: str, total: float):
-    """Журнал останнього експорту: logs/last_export.log поруч із програмою (для діагностики швидкості)."""
+    """Журнал останнього експорту: last_export.log у папці журналів (поруч із програмою, у Program Files, прав немає)."""
     try:
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        d = os.path.join(root, "logs"); os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "last_export.log"), "w", encoding="utf-8") as fh:
+        from .applog import log_dir
+        with open(log_dir() / "last_export.log", "w", encoding="utf-8") as fh:
             fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {label}  total {total:.1f}s\n")
-            for dt, cmd in sorted(_TIMING or [], reverse=True)[:25]:
+            for dt, cmd in sorted(getattr(_timing, "items", None) or [], reverse=True)[:25]:
                 fh.write(f"{dt:7.2f}s  {cmd}\n")
     except Exception:
         pass
@@ -555,33 +600,80 @@ def _write_timing_log(label: str, total: float):
 def _export_one_impl(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                on_progress=None, cancel_event: threading.Event | None = None,
                encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
-    """Єдина точка експорту одного відео: апаратне декодування (-hwaccel auto); при помилці — повтор без нього.
+    """Єдина точка експорту одного відео: апаратне декодування (-hwaccel auto); при помилці — повтор без нього,
+    а якщо не впорався GPU-кодер (драйвер, зайняті сесії NVENC) — ще раз на процесорі.
     Якщо апаратне прискорення вимкнено в налаштуваннях — одразу програмне декодування.
+    Пишемо в тимчасовий файл поруч і перейменовуємо наприкінці: скасування чи помилка не лишає обірваного відео
+    й не псує файл, який уже був під цією назвою.
     Повертає підпис використаного кодера.
     """
+    _check_writable(out_path)
+    part = f"{os.path.splitext(out_path)[0]}.{uuid.uuid4().hex[:6]}.part.mp4"
     def cancelled():
         return cancel_event is not None and cancel_event.is_set()
 
     last_err: Exception | None = None
-    for hw in ((True, False) if _HW_ACCEL else (False,)):
+    attempts = [(encoder, True), (encoder, False)] if _HW_ACCEL else [(encoder, False)]
+    if encoder == "auto" and active_encoder()[0] != CPU_TURBO[0]:
+        attempts.append(("cpu_turbo", False))
+    for enc, hw in attempts:
         try:
-            plan = build_plan(project, profiles, src, out_path, encoder=encoder, hwdec=hw,
+            plan = build_plan(project, profiles, src, part, encoder=enc, hwdec=hw, final_path=out_path,
                               out_short=720 if draft else 0, loudness=loudness)
             run_export(plan, on_progress, cancel_event)
-            return plan.encoder_label + (" · HW decode" if hw else "") + (" · Чернетка 720p" if draft else "")
         except Exception as e:
             last_err = e
+            _remove_quietly(part)
             if cancelled():
                 raise
-            _log.warning("Експорт (hwdec=%s) не вдався: %s", hw, str(e)[-400:])
+            _log.warning("Експорт (кодер=%s, hwdec=%s) не вдався: %s", enc, hw, str(e)[-400:])
+        else:
+            _publish(part, out_path)
+            return plan.encoder_label + (" · HW decode" if hw else "") + (" · Чернетка 720p" if draft else "")
     raise last_err or RuntimeError("Експорт не вдався")
+
+
+def _remove_quietly(path: str) -> None:
+    """Прибрати недороблений файл. Windows ще мить тримає його після зупинки FFmpeg — кілька спроб."""
+    for _ in range(20):
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.1)
+    _log.warning("Не вдалося прибрати %s", os.path.basename(path))
+
+
+def _check_writable(out_path: str) -> None:
+    """Файл із такою назвою відкрито в плеєрі — сказати одразу, а не після рендеру."""
+    if os.path.exists(out_path):
+        try:
+            with open(out_path, "r+b"):
+                pass
+        except OSError as e:
+            raise RuntimeError(f"Не можна перезаписати «{os.path.basename(out_path)}»: файл відкритий в іншій програмі "
+                               "або захищений від запису") from e
+
+
+def _publish(part: str, out_path: str) -> None:
+    """Готовий файл → остаточна назва. Антивірус чи плеєр може на мить тримати файл — кілька спроб."""
+    for i in range(10):
+        try:
+            os.replace(part, out_path)
+            return
+        except PermissionError:
+            if i == 9:
+                raise RuntimeError(f"Відео готове, але «{os.path.basename(out_path)}» зайнятий іншою програмою. "
+                                   f"Результат збережено як «{os.path.basename(part)}»") from None
+            time.sleep(0.3)
 
 
 def export_one(project: Project, profiles: dict, src: MediaInfo, out_path: str,
                on_progress=None, cancel_event: threading.Event | None = None,
                encoder: str = "auto", draft: bool = False, loudness: bool = False) -> str:
-    global _TIMING
-    _TIMING = []
+    _timing.items = []
     t0 = time.perf_counter()
     label = "?"
     try:
@@ -590,4 +682,4 @@ def export_one(project: Project, profiles: dict, src: MediaInfo, out_path: str,
     finally:
         _write_timing_log(label, time.perf_counter() - t0)
         _log.info("Експорт %s: %s за %.1f с", os.path.basename(out_path), label, time.perf_counter() - t0)
-        _TIMING = None
+        _timing.items = None

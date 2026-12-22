@@ -5,8 +5,6 @@
 Межі рахуються по ВСІХ кадрах (низька роздільність), з запасом, і кешуються.
 """
 from __future__ import annotations
-import functools
-import os
 from .chroma import ffmpeg_key_chain
 from .probe import find_tool, _NOWIN
 
@@ -18,18 +16,19 @@ MIN_GAIN = 0.80         # обрізаємо, лише якщо площа зм�
 def _run_raw(args) -> bytes:
     import subprocess
     import time
-    from . import exporter as _ex
+    from .exporter import note_timing
     t0 = time.perf_counter()
     r = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **_NOWIN)
-    if _ex._TIMING is not None:
-        _ex._TIMING.append((time.perf_counter() - t0, "BBOX " + " ".join(map(str, args))[:200]))
+    note_timing(time.perf_counter() - t0, "BBOX " + " ".join(map(str, args))[:200])
     return r.stdout if r.returncode == 0 else b""
 
 
-@functools.lru_cache(maxsize=64)
-def _bbox_cached(path: str, mtime: int, size: int, src_w: int, src_h: int,
-                 key_on: bool, color: str, inten: int, shadows: int,
-                 ts: float, te: float, span: float = 0.0):
+class _AnalysisFailed(Exception):
+    """FFmpeg не повернув кадрів: такий результат не кешуємо."""
+
+
+def _bbox(path: str, src_w: int, src_h: int, key_on: bool, color: str, inten: int, shadows: int,
+          ts: float, span: float = 0.0) -> tuple[int, int, int, int] | None:
     if src_w <= 0 or src_h <= 0:
         return None
     sh = max(2, int(round(SAMPLE_W * src_h / src_w / 2)) * 2)
@@ -46,7 +45,7 @@ def _bbox_cached(path: str, mtime: int, size: int, src_w: int, src_h: int,
     fb = SAMPLE_W * sh * 4
     n = len(raw) // fb
     if n == 0:
-        return None
+        raise _AnalysisFailed(path)
     import numpy as np                     # лениво: старт програми не чекає numpy
     alpha = np.frombuffer(raw[: n * fb], np.uint8).reshape(n, sh, SAMPLE_W, 4)[..., 3]
     mask = alpha.max(axis=0) > 8            # об'єднання по всіх кадрах
@@ -72,11 +71,15 @@ def _bbox_cached(path: str, mtime: int, size: int, src_w: int, src_h: int,
 
 def content_bbox(path: str, src_w: int, src_h: int, key_on: bool, color: str,
                  inten: int, shadows: int, ts: float = 0.0, te: float = 0.0, span: float = 0.0):
-    """(x, y, w, h) у пікселях джерела або None (обрізати не варто / не вдалося)."""
+    """(x, y, w, h) у пікселях джерела або None (обрізати не варто / не вдалося).
+    Кешується на диску (mediacache): плашка аналізується один раз, а не в кожній пачці й після кожного запуску."""
+    from .mediacache import cached
+    ts, span = round(ts, 2), round(span, 1)
+    chain = ffmpeg_key_chain(color, inten, shadows) if key_on else "nokey"
     try:
-        st = os.stat(path)
-        return _bbox_cached(os.path.abspath(path), int(st.st_mtime), st.st_size, int(src_w), int(src_h),
-                            bool(key_on), color, int(inten), int(shadows), round(ts, 2), round(te, 2),
-                            round(span, 1))
+        v = cached("bbox", path, lambda: _bbox(path, int(src_w), int(src_h), bool(key_on), color, int(inten),
+                                               int(shadows), ts, span),
+                   f"{src_w}x{src_h}|{chain}|{ts}|{span}|{SAMPLE_W}|{MARGIN}|{MIN_GAIN}")
+        return tuple(v) if v else None
     except Exception:
         return None

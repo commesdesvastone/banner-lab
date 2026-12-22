@@ -4,6 +4,7 @@ import json
 import math
 import uuid
 from dataclasses import dataclass, field, asdict, fields
+from . import fsutil
 
 PAUSE, OVERLAY = "pause", "overlay"
 PAUSE_VIDEO_MIN_S = 15.0     # типово: стільки секунд відео йде після кінця Pause до наступної Pause / кінця відео
@@ -187,7 +188,13 @@ class Project:
             profiles={k: BannerProfile.from_dict(v) for k, v in d.get("profiles", {}).items()},
         )
 
-    def save(self, path): open(path, "w", encoding="utf-8").write(self.to_json())
+    def save(self, path):
+        """Атомарно: збій посеред запису (місце на диску, живлення) не псує попередню версію проєкту.
+        OSError — не вдалося зберегти (причина в журналі)."""
+        if not fsutil.write_text(path, self.to_json()):
+            raise OSError("файл або папка недоступні для запису")
 
     @staticmethod
-    def load(path): return Project.from_json(open(path, encoding="utf-8").read())
+    def load(path):
+        with open(path, encoding="utf-8") as fh:
+            return Project.from_json(fh.read())

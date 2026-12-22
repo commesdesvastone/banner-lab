@@ -71,7 +71,7 @@ print("[OK] tail guard: configured value used by timing/pattern; Overlay unaffec
 
 # --- апаратне прискорення: вимкнено — лише програмне декодування і libx264
 seen: list = []
-_orig_build, _orig_run = exporter.build_plan, exporter.run_export
+_orig_build, _orig_run, _orig_pub = exporter.build_plan, exporter.run_export, exporter._publish
 class _P:
     encoder_label = "X"
 def _fake_build(*a, hwdec=False, **k):
@@ -79,7 +79,7 @@ def _fake_build(*a, hwdec=False, **k):
     if hwdec:
         raise RuntimeError("GPU збій")
     return _P()
-exporter.build_plan, exporter.run_export = _fake_build, lambda *a, **k: None
+exporter.build_plan, exporter.run_export, exporter._publish = _fake_build, lambda *a, **k: None, lambda *a: None
 try:
     assert exporter.hw_accel_enabled() is True
     exporter._export_one_impl(None, {}, None, "o.mp4")
@@ -93,7 +93,7 @@ try:
     from core.batch import default_workers
     assert default_workers() == 1
 finally:
-    exporter.build_plan, exporter.run_export = _orig_build, _orig_run
+    exporter.build_plan, exporter.run_export, exporter._publish = _orig_build, _orig_run, _orig_pub
     apply_core_settings(DEFAULTS)
 print("[OK] hw acceleration: on = HW decode with fallback; off = software decode + libx264")
 
