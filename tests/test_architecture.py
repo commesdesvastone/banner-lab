@@ -56,6 +56,13 @@ def test_no_core_to_ui_cycles():
     print("[OK] core/ is self-contained")
 
 
+def test_no_qwait_in_tests():
+    bad = [p.name for p in (ROOT / "tests").glob("test_*.py")
+           if p.name != "test_architecture.py" and "QTest.qWait(" in p.read_text(encoding="utf-8")]
+    assert not bad, "QTest.qWait тримає GIL і зрідка зависає з плеєром Qt — бери tests/qtwait.py: " + ", ".join(bad)
+    print("[OK] tests wait without holding the GIL")
+
+
 def test_editor_widgets_do_not_know_main_window():
     api = ast.parse((ROOT / "ui/editor_api.py").read_text(encoding="utf-8"))
     ctx_cls = next(n for n in api.body if isinstance(n, ast.ClassDef) and n.name == "EditorContext")
@@ -81,4 +88,5 @@ if __name__ == "__main__":
     test_core_has_no_qt_and_no_ui()
     test_ffmpeg_only_from_core()
     test_no_core_to_ui_cycles()
+    test_no_qwait_in_tests()
     test_editor_widgets_do_not_know_main_window()

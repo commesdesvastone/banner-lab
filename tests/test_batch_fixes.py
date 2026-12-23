@@ -42,6 +42,7 @@ DUR = {p: probe(p).duration for p in (A, B, C, S)}
 # --- смуга кадрів: на всю довжину, навіть коли ключовий кадр лише раз на 10 с
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
+from tests.qtwait import qwait
 app = QApplication([])
 from PySide6.QtGui import QImage
 from core.thumbs import make_strip
@@ -68,7 +69,7 @@ from ui.main_window import MainWindow
 
 def wait(n=10):
     for _ in range(n):
-        app.processEvents(); QTest.qWait(10)
+        app.processEvents(); qwait(10)
 
 
 w = MainWindow(); w.show(); wait()

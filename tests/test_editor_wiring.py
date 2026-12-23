@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QGraphicsSceneMouseEvent
 from PySide6.QtCore import QEvent, Qt, QPointF, QPoint, QMimeData, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QDragLeaveEvent, QPixmap
 from PySide6.QtTest import QTest
+from tests.qtwait import qwait
 app = QApplication([])
 import ui.dialogs as D
 D.show_notice = lambda *a, **k: print("NOTICE", a[1:3])
@@ -34,7 +35,7 @@ prof = w.cur_profile()
 pl = Placement(profile_id=prof.id, start=2.0, duration=2.0, mode=OVERLAY)
 w.project.placements.append(pl); w.refresh_all()
 w.seek(2.5, throttle=False)
-for _ in range(30): app.processEvents(); QTest.qWait(20)
+for _ in range(30): app.processEvents(); qwait(20)
 lay = w.layer_for(pl); lay.show()
 if lay.item.pixmap().isNull():
     pm = QPixmap(160, 90); pm.fill(Qt.GlobalColor.red); lay.item.setPixmap(pm); lay.apply_geometry(force=True)
@@ -112,7 +113,7 @@ pl.fade_out = None
 # --- повний екран: та сама сцена, плашка одна, редагування працює
 from ui.preview import BannerItem
 w.seek(pl.start + 0.5, throttle=False); app.processEvents()
-w.btn_fullscreen.toggle(); app.processEvents(); QTest.qWait(100)
+w.btn_fullscreen.toggle(); app.processEvents(); qwait(100)
 assert w._preview_fs and not w.left_card.isVisible() and not w.right_card.isVisible() and not w.tl_wrap.isVisible()
 assert w.btn_safe_zone.isVisible(), "Safe-zone доступна на весь екран"
 shown = [i for i in w.scene.items() if isinstance(i, BannerItem) and i.isVisible()]
@@ -141,7 +142,7 @@ for b in (w.btn_safe_zone, w.btn_fullscreen, w.btn_clear_v):    # звичайн
 assert not hasattr(w, "btn_more") and not hasattr(w, "btn_fit") and w.btn_left_collapse.icon().isNull() is False
 w.set_controls_dim(True); assert abs(w._ctrl_fx.opacity() - 0.6) < 1e-6, "поза прев'ю — 60 %, читається"
 for fs in (True,):
-    w.btn_fullscreen.setChecked(fs); app.processEvents(); QTest.qWait(120); w._fit_preview(); app.processEvents()
+    w.btn_fullscreen.setChecked(fs); app.processEvents(); qwait(120); w._fit_preview(); app.processEvents()
     assert w.btn_fullscreen.isVisible(), ("кнопка видима", fs)
     assert w.btn_fullscreen.parent() is not w.view and not w.view.isAncestorOf(w.btn_fullscreen)
     fr, br = _frame_rect_global(), _btn_rect_global(); print("fullscreen", fs, "frame", fr, "button", br)
@@ -333,7 +334,7 @@ print("[OK] autofill duration field clamps too")
 import shutil
 MAIN2 = os.path.join(TMP, "main2.mp4"); shutil.copy(MAIN, MAIN2)
 w.set_video_queue([MAIN, MAIN2]); app.processEvents()
-for _ in range(20): app.processEvents(); QTest.qWait(20)
+for _ in range(20): app.processEvents(); qwait(20)
 assert w.act_clear_cur.isVisible() and w.act_clear_all.isVisible() and w.act_clear_all.text() == "Видалити на всіх відео (2)"
 mk = lambda s_, m_, cx_: Placement(profile_id=prof.id, start=s_, duration=1.5, mode=m_, cx=cx_, cy=0.3, scale=0.4, fade_in=0.2)
 w.project.placements = [mk(1.0, OVERLAY, 0.2), mk(4.0, OVERLAY, 0.7)]
@@ -412,7 +413,7 @@ dlg._start(); assert shown[-1] == ["main2.mp4"] and dlg.worker is None and not p
 UD.confirm_no_banner_export = fake_confirm(True)
 dlg._start()
 for _ in range(50):
-    app.processEvents(); QTest.qWait(20)
+    app.processEvents(); qwait(20)
     if planned_calls: break
 print("export planned keep_empty", planned_calls); assert planned_calls == [{MAIN2}], "«Експортувати» — очищене відео без плашок"
 dlg.worker.wait(2000); dlg.reject()

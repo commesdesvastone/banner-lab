@@ -29,20 +29,20 @@ BAN = os.path.join(TMP, "ban.mp4")
 subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=160x90:d=4", BAN], check=True)
 
 from PySide6.QtWidgets import QApplication
-from PySide6.QtTest import QTest
+from tests.qtwait import qwait
 app = QApplication([])
 from ui.main_window import MainWindow
 
 
 def wait(n=10):
     for _ in range(n):
-        app.processEvents(); QTest.qWait(10)
+        app.processEvents(); qwait(10)
 
 
 def wait_until(cond, timeout=60.0):
     t_end = time.time() + timeout
     while time.time() < t_end and not cond():
-        app.processEvents(); QTest.qWait(20)
+        app.processEvents(); qwait(20)
     assert cond(), "не дочекались"
 
 

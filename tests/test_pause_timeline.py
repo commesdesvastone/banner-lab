@@ -49,6 +49,7 @@ from PySide6.QtCore import Qt, QPoint
 from PySide6.QtGui import QPixmap
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
+from tests.qtwait import qwait
 app = QApplication([])
 import ui.dialogs as D
 D.show_notice = lambda *a, **k: print("NOTICE", a[1:3])
@@ -68,7 +69,7 @@ w.project.placements[:] = [pz, ov]; w.selected_id = None; w.refresh_all()
 
 def wait(n=10):
     for _ in range(n):
-        app.processEvents(); QTest.qWait(15)
+        app.processEvents(); qwait(15)
 
 
 wait(20)

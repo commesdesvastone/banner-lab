@@ -25,13 +25,14 @@ subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest
+from tests.qtwait import qwait
 app = QApplication([])
 from ui.main_window import MainWindow
 
 
 def wait(n=8):
     for _ in range(n):
-        app.processEvents(); QTest.qWait(10)
+        app.processEvents(); qwait(10)
 
 
 w = MainWindow(); w.resize(1400, 900); w.show(); wait()
