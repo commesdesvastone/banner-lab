@@ -112,6 +112,12 @@ o1, o2 = p("pcm_out.mp4"), p("aac_out.mp4")
 X.export_one(Project(pcm), {}, probe(pcm), o1); X.export_one(Project(main), {}, info, o2)
 assert probe(pcm).audio_codec == "pcm_s16le" and probe(o1).audio_codec == "aac" and probe(o2).audio_codec == "aac"
 print("[OK] графи й кодек звуку")
+# NVENC — декодер NVIDIA лише для форматів, які він точно вміє; решта й інші кодери — auto
+nv = ["-c:v", "h264_nvenc"]
+assert info.video_codec == "h264"
+assert [X._hwaccel_for(nv, c) for c in ("h264", "hevc", "av1", "vp9", "")] == ["cuda", "cuda", "auto", "auto", "auto"]
+assert X._hwaccel_for(["-c:v", "libx264"], "h264") == "auto"
+print("[OK] вибір декодера")
 
 # 7. Один пошкоджений файл не зриває пачку
 bad = p("bad.mp4"); Path(bad).write_bytes(b"not a video")

@@ -41,6 +41,7 @@ def find_tool(name: str) -> str:
 class MediaInfo:
     duration: float; width: int; height: int; fps: float; has_audio: bool; has_video: bool
     audio_codec: str = ""
+    video_codec: str = ""
 
 
 def _frac(s: str) -> float:
@@ -88,7 +89,7 @@ def is_probed(path: str) -> bool:
         return True
     with _DISK_LOCK:
         row = _disk().get(f"{key[0]}|{key[1]}|{key[2]}")
-    return isinstance(row, list) and len(row) == 7
+    return isinstance(row, list) and len(row) == 8
 
 
 def _disk_put(k: str, info: MediaInfo) -> None:
@@ -96,7 +97,7 @@ def _disk_put(k: str, info: MediaInfo) -> None:
     with _DISK_LOCK:
         d = _disk()
         d[k] = [info.duration, info.width, info.height, info.fps, info.has_audio, info.has_video,
-                info.audio_codec]
+                info.audio_codec, info.video_codec]
         while len(d) > _DISK_MAX:                     # найстаріші записи — першими (порядок вставки)
             d.pop(next(iter(d)))
         text = json.dumps(d, ensure_ascii=False)
@@ -119,10 +120,10 @@ def probe(path: str) -> MediaInfo:
     if key:
         with _DISK_LOCK:
             row = _disk().get(dk)
-        if isinstance(row, list) and len(row) == 7:       # старі записи (без кодека звуку) — пробуємо заново
+        if isinstance(row, list) and len(row) == 8:       # старі записи (без кодеків) — пробуємо заново
             try:
                 info = MediaInfo(float(row[0]), int(row[1]), int(row[2]), float(row[3]), bool(row[4]), bool(row[5]),
-                                 str(row[6]))
+                                 str(row[6]), str(row[7]))
                 _PROBE_CACHE[key] = copy.copy(info)
                 return info
             except (TypeError, ValueError):
@@ -156,7 +157,8 @@ def _probe_uncached(path: str) -> MediaInfo:
         if abs(rot) % 180 == 90: w, h = h, w
     return MediaInfo(dur, w, h,
                      (_frac(v.get("avg_frame_rate", "0/1")) or _frac(v.get("r_frame_rate", "25/1"))) if v else 0.0,
-                     a is not None, v is not None, str((a or {}).get("codec_name") or ""))
+                     a is not None, v is not None, str((a or {}).get("codec_name") or ""),
+                     str((v or {}).get("codec_name") or ""))
 
 
 NOISE_DB, MIN_SILENCE_S = -32, 0.20
